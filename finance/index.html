@@ -132,7 +132,7 @@ function sampleState(){
   const t=(date,asset,name,side,qty,price,fee=0)=>({id:uid(),date,asset,name,side,qty,price,fee});
   return {
     v:1, sample:true, required:8,
-    salary:{example:true,basePay:2500000,fixedOTPay:450000,gajeup:2050000,days:20,hours:8,fixedOT:16.5,basis:'base209',otMult:1.5,holMult:1.5,holOverMult:2.0,nightAdd:0.5,simWeekday:25,simWeekend:8,simNight:0},
+    salary:{example:true,basePay:2500000,fixedOTPay:450000,gajeup:2050000,days:20,hours:8,fixedOT:16.5,basis:'fixedBack',chkHours:0,chkPaid:0,otMult:1.5,holMult:1.5,holOverMult:2.0,nightAdd:0.5,simWeekday:25,simWeekend:8,simNight:0},
     trades:[
       t('2020-03-20','주식','예시전자','buy',100,45000,700),
       t('2020-11-10','주식','예시전자','sell',40,62000,6100),
@@ -156,7 +156,7 @@ function sampleState(){
 function normalize(s){
   const out=Object.assign(sampleState(), s);
   out.salary=Object.assign(sampleState().salary, s.salary||{});
-  if(!['base209','baseActual','all209'].includes(out.salary.basis)) out.salary.basis='base209';
+  if(!['fixedBack','base209','all209'].includes(out.salary.basis)) out.salary.basis='fixedBack';
   return out;
 }
 let state = sampleState();
@@ -466,18 +466,20 @@ function viewStocks(){
 function salaryCalc(){
   const s=state.salary, monthly=s.basePay+s.fixedOTPay+s.gajeup, work=s.days*s.hours;
   const bases={
-    base209:{name:'기본급 ÷ 209시간',pay:s.basePay,hours:209,desc:'회사 기준. 기본급만 시급에 넣고, 주휴를 포함한 월 209시간으로 나눔'},
-    baseActual:{name:'기본급 ÷ 실근무 '+num(work,1)+'시간',pay:s.basePay,hours:work,desc:`기본급을 월 ${s.days}일 × ${s.hours}시간으로 나눔`},
-    all209:{name:'(기본급 + 기준가급) ÷ 209시간',pay:s.basePay+s.gajeup,hours:209,desc:'기준가급까지 통상임금에 넣는다고 가정한 비교용'}
+    fixedBack:{name:'고정시간외수당 역산',pay:s.fixedOTPay,hours:s.fixedOT*s.otMult,src:'고정시간외수당',div:`(${s.fixedOT}시간 × ${s.otMult})`,desc:`고정시간외수당이 연장 ${s.fixedOT}시간분이라고 보고 거꾸로 푼 시급. 실제 받은 수당과 맞춰 볼 때 쓰는 기준`},
+    base209:{name:'기본급 ÷ 209시간',pay:s.basePay,hours:209,src:'기본급',div:'209시간',desc:'기본급만 시급에 넣고, 주휴를 포함한 월 209시간으로 나눔'},
+    all209:{name:'(기본급 + 기준가급) ÷ 209시간',pay:s.basePay+s.gajeup,hours:209,src:'(기본급 + 기준가급)',div:'209시간',desc:'기준가급까지 통상임금에 넣는다고 가정한 비교용'}
   };
   for(const k in bases){ const b=bases[k]; b.hourly=b.hours>0?b.pay/b.hours:0; b.wd=b.hourly*s.otMult; b.we=b.hourly*s.holMult; b.otHours=b.wd>0?s.fixedOTPay/b.wd:0; b.legal=s.fixedOT*b.wd; }
-  const b=bases[s.basis]||bases.base209;
+  const b=bases[s.basis]||bases.fixedBack;
   const realHourly=monthly/(work+s.fixedOT), nominal=monthly/work;
   const paidWd=Math.max(0,s.simWeekday-s.fixedOT), freeWd=Math.min(s.simWeekday,s.fixedOT);
   const extra=paidWd*b.wd + s.simWeekend*b.we + s.simNight*b.hourly*s.nightAdd;
   const covered=freeWd*b.wd;
   const simHourly=(monthly+extra)/(work+s.simWeekday+s.simWeekend);
-  return {s,monthly,work,bases,b,realHourly,nominal,paidWd,freeWd,extra,covered,simHourly};
+  const chkH=Math.max(0,(s.chkHours||0)-s.fixedOT);
+  for(const k in bases){ bases[k].chkExp=chkH*bases[k].wd; bases[k].chkDiff=(s.chkPaid||0)-bases[k].chkExp; }
+  return {s,monthly,work,bases,b,realHourly,nominal,paidWd,freeWd,extra,covered,simHourly,chkH};
 }
 function viewSalary(){
   const c=salaryCalc(), s=c.s, b=c.b;
@@ -515,7 +517,7 @@ function viewSalary(){
     </details>
   </section>
   <div class="tiles">
-    <div class="tile"><span class="k">내 시급</span><span class="v">${won(b.hourly)}</span><span class="n">${won(b.pay)} ÷ ${num(b.hours,1)}시간</span></div>
+    <div class="tile"><span class="k">내 시급</span><span class="v">${won(b.hourly)}</span><span class="n">${esc(b.src)} ${num(b.pay)} ÷ ${esc(b.div)}</span></div>
     <div class="tile"><span class="k">주중 초과근무 1시간</span><span class="v up">+${won(b.wd)}</span><span class="n">월 ${s.fixedOT}시간을 넘긴 뒤부터 · 시급 × ${s.otMult}</span></div>
     <div class="tile"><span class="k">주말 근무 1시간</span><span class="v up">+${won(b.we)}</span><span class="n">8시간 초과분은 ${won(b.hourly*s.holOverMult)} · 시급 × ${s.holOverMult}</span></div>
     <div class="tile"><span class="k">고정시간외수당이 덮는 시간</span><span class="v">${num(b.otHours,1)}시간</span><span class="n">${won(s.fixedOTPay)} ÷ ${won(b.wd)}</span></div>
@@ -527,7 +529,7 @@ function viewSalary(){
       <tbody>
         <tr><td>월 급여</td><td class="l">기본급 ${num(s.basePay)} + 고정시간외수당 ${num(s.fixedOTPay)} + 기준가급 ${num(s.gajeup)}</td><td>${won(c.monthly)}</td></tr>
         <tr><td>세전 연봉</td><td class="l">월 급여 ${num(c.monthly)} × 12</td><td>${won(c.monthly*12)}</td></tr>
-        <tr class="sel"><td>시급</td><td class="l">${s.basis==='all209'?'(기본급 + 기준가급)':'기본급'} ${num(b.pay)} ÷ ${num(b.hours,1)}시간</td><td><b>${won(b.hourly)}</b></td></tr>
+        <tr class="sel"><td>시급</td><td class="l">${esc(b.src)} ${num(b.pay)} ÷ ${esc(b.div)}</td><td><b>${won(b.hourly)}</b></td></tr>
         <tr><td>주중 초과 1시간</td><td class="l">시급 ${num(b.hourly)} × ${s.otMult}</td><td>${won(b.wd)}</td></tr>
         <tr><td>주말 1시간 (8시간 이내)</td><td class="l">시급 ${num(b.hourly)} × ${s.holMult}</td><td>${won(b.we)}</td></tr>
         <tr><td>주말 1시간 (8시간 초과)</td><td class="l">시급 ${num(b.hourly)} × ${s.holOverMult}</td><td>${won(b.hourly*s.holOverMult)}</td></tr>
@@ -536,13 +538,25 @@ function viewSalary(){
         <tr><td>고정시간외수당이 덮는 시간</td><td class="l">고정시간외수당 ${num(s.fixedOTPay)} ÷ (시급 ${num(b.hourly)} × ${s.otMult})</td><td>${num(b.otHours,2)}시간</td></tr>
       </tbody>
     </table></div>
-    <p class="note">고정시간외수당 ${won(s.fixedOTPay)}은 이 시급으로 연장 ${num(b.otHours,1)}시간분입니다. 입력한 고정연장 ${s.fixedOT}시간의 환산액 ${won(b.legal)}보다 <b class="${cls(gap)}">${won(Math.abs(gap))} ${gap>=0?'많습니다':'적습니다'}</b>. 차이가 크면 고정연장 시간이나 시급 분모가 회사 기준과 다른 것이니 급여 규정을 확인해 주세요.</p>
+    ${Math.abs(gap)<1?'':`<p class="note">고정시간외수당 ${won(s.fixedOTPay)}은 이 시급으로 연장 ${num(b.otHours,1)}시간분입니다. 입력한 고정연장 ${s.fixedOT}시간의 환산액 ${won(b.legal)}보다 <b class="${cls(gap)}">${won(Math.abs(gap))} ${gap>=0?'많습니다':'적습니다'}</b>. 차이가 크면 고정연장 시간이나 시급 분모가 회사 기준과 다른 것이니 급여 규정을 확인해 주세요.</p>`}
+  </section>
+  <section class="card">
+    <div><h2>실제 받은 수당으로 검증</h2><p class="sub">급여명세서의 연장근로시간과 연장근로수당을 넣으면, 기준별 계산값과 얼마나 맞는지 보여줍니다. 고정연장 ${s.fixedOT}시간을 뺀 ${num(c.chkH,1)}시간이 지급 대상입니다.</p></div>
+    <div class="form">
+      <label>그 달 연장근로시간${inp('salary.chkHours','num')}</label>
+      <label>받은 연장근로수당(원)${inp('salary.chkPaid','won')}</label>
+    </div>
+    ${s.chkPaid>0&&c.chkH>0?`<div class="scroll"><table>
+      <thead><tr><th>기준</th><th>연장 1시간</th><th class="l">식</th><th>계산값</th><th>실제와 차이</th><th class="l">일치</th></tr></thead>
+      <tbody>${Object.entries(c.bases).map(([k,x])=>{const r=Math.abs(x.chkDiff)/s.chkPaid;return `<tr class="${k===s.basis?'sel':''}"><td>${esc(x.name)}</td><td>${won(x.wd)}</td><td class="l">(${s.chkHours} − ${s.fixedOT})시간 × ${num(x.wd)}</td><td>${won(x.chkExp)}</td><td class="${cls(x.chkDiff)}">${sgn(x.chkDiff)}</td><td class="l"><span class="pill ${r<0.01?'ok':r<0.05?'hold':'no'}">${r<0.01?'일치':r<0.05?'근접':'불일치'}</span></td></tr>`}).join('')}</tbody>
+    </table></div>
+    <p class="note">실제 지급액으로 역산한 연장 1시간 단가는 ${won(s.chkPaid/c.chkH)}, 시급은 ${won(s.chkPaid/c.chkH/s.otMult)}입니다. 명세서의 시간이 소수 첫째 자리로 반올림되어 있으면 1% 안쪽의 차이가 생길 수 있습니다.</p>`:`<p class="note">두 값을 넣으면 비교표가 나옵니다.</p>`}
   </section>
   <section class="card">
     <div><h2>시급 산정 기준 3가지</h2><p class="sub">선택한 기준이 위·아래 계산에 쓰입니다.</p></div>
     <div class="scroll"><table>
       <thead><tr><th>기준</th><th>나누는 금액</th><th>시간</th><th>시급</th><th>주중 초과 1시간</th><th>주말 1시간</th><th>고정수당이 덮는 시간</th></tr></thead>
-      <tbody>${Object.entries(c.bases).map(([k,x])=>`<tr class="${k===s.basis?'sel':''}"><td><label style="display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:230px"><input type="radio" name="basis" id="basis-${k}" data-path="salary.basis" data-kind="text" value="${k}" ${k===s.basis?'checked':''}><span><b>${esc(x.name)}</b><br><span class="sub">${esc(x.desc)}</span></span></label></td><td>${won(x.pay)}</td><td>${num(x.hours,1)}</td><td><b>${won(x.hourly)}</b></td><td>${won(x.wd)}</td><td>${won(x.we)}</td><td>${num(x.otHours,1)}시간</td></tr>`).join('')}</tbody>
+      <tbody>${Object.entries(c.bases).map(([k,x])=>`<tr class="${k===s.basis?'sel':''}"><td><label style="display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:230px"><input type="radio" name="basis" id="basis-${k}" data-path="salary.basis" data-kind="text" value="${k}" ${k===s.basis?'checked':''}><span><b>${esc(x.name)}</b><br><span class="sub">${esc(x.desc)}</span></span></label></td><td>${won(x.pay)}</td><td>${num(x.hours,2)}</td><td><b>${won(x.hourly)}</b></td><td>${won(x.wd)}</td><td>${won(x.we)}</td><td>${num(x.otHours,1)}시간</td></tr>`).join('')}</tbody>
     </table></div>
   </section>
   <section class="card">
