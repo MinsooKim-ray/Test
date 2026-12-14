@@ -124,7 +124,9 @@ details[open]>summary{margin-bottom:10px}
 /* ───────── 상태 ───────── */
 const LS = 'money-ledger.v1';
 const TODAY = new Date();
-const ASSETS = ['주식','해외주식','ETF','코인','예적금','채권','부동산','기타'];
+const ASSETS = ['주식','해외주식','ETF','해외ETF','코인','예적금','채권','부동산','기타'];
+let baseTrades = [];   // 명세서에서 뽑아 함께 게시한 거래(읽기 전용). 직접 추가한 거래는 state.trades
+const SIDE_RANK = {buy:0,adj:1,income:1,sell:2,out:2};
 const SCORE_ITEMS = [['growth','실적 성장'],['value','밸류에이션'],['health','재무 건전성'],['payout','주주환원'],['moat','경쟁 우위'],['flow','수급·모멘텀']];
 
 function uid(){ return Math.random().toString(36).slice(2,9); }
@@ -204,6 +206,7 @@ async function initRemote(){
           if(c.exists) trades.push(...JSON.parse(c.data().json));
         }
         state = normalize(rest); if(hasTrades) state.trades=trades;
+        useBase();
         try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){}
         render();
       }
@@ -253,7 +256,7 @@ function inp(path, kind, extra=''){
 
 /* ───────── 투자 손익 계산 (이동평균법) ───────── */
 function portfolio(){
-  const trades=[...state.trades].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+  const trades=baseTrades.concat(state.trades).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(SIDE_RANK[a.side]||0)-(SIDE_RANK[b.side]||0));
   const H={}, years={}, classes={}; let warn=0;
   const Y=y=>years[y]||(years[y]={realized:0,income:0,buy:0});
   const C=c=>classes[c]||(classes[c]={buy:0,realized:0,income:0,unreal:0,value:0});
@@ -269,6 +272,10 @@ function portfolio(){
       h.cost-=basis; h.qty=Math.max(0,h.qty-q); if(h.qty<1e-9){h.qty=0;h.cost=0;}
       h.realized+=r; h.last=t.price; Y(y).realized+=r; C(h.asset).realized+=r;
     }else if(t.side==='income'){ const r=amt-fee; h.income+=r; Y(y).income+=r; C(h.asset).income+=r; }
+    else if(t.side==='out'){            // 다른 기관으로 출고: 원가만 덜어내고 손익은 잡지 않음
+      const basis = h.qty>0 ? h.cost*Math.min(1,t.qty/h.qty) : 0;
+      h.cost-=basis; h.qty=Math.max(0,h.qty-t.qty); if(h.qty<1e-9){h.qty=0;h.cost=0;}
+    }else if(t.side==='adj'){ h.qty=Math.max(0,h.qty+t.qty); if(h.qty<1e-9){h.qty=0;h.cost=0;} }   // 액면분할·병합
   }
   const holdings=Object.values(H);
   const tot={buy:0,realized:0,income:0,unreal:0,value:0,cost:0};
@@ -285,8 +292,7 @@ function portfolio(){
 }
 
 function yearChart(years){
-  const cy=TODAY.getFullYear(); let first=2020;
-  for(const y in years) if(+y && +y<first) first=+y;
+  const cy=TODAY.getFullYear(), first=2020;
   const ys=[]; for(let y=first;y<=cy;y++) ys.push(y);
   const vals=ys.map(y=> years[y] ? years[y].realized+years[y].income : 0);
   const max=Math.max(0,...vals), min=Math.min(0,...vals), span=(max-min)||1;
@@ -309,11 +315,13 @@ function viewInvest(){
   const hold=p.holdings.filter(h=>h.qty>0).sort((a,b)=>b.value-a.value);
   const closed=p.holdings.filter(h=>h.qty===0).sort((a,b)=>(b.realized+b.income)-(a.realized+a.income));
   const cl=Object.entries(p.classes).sort((a,b)=>b[1].buy-a[1].buy);
-  const recent=[...state.trades].sort((a,b)=>a.date<b.date?1:-1);
-  const sideName={buy:'매수',sell:'매도',income:'배당·이자'};
+  const all=baseTrades.concat(state.trades);
+  const recent=[...all].sort((a,b)=>a.date<b.date?1:-1).slice(0,300);
+  const sideName={buy:'매수',sell:'매도',income:'배당·이자',out:'타사 출고',adj:'분할·병합'};
+  let pre=0; for(const y in p.years) if(+y<2020) pre+=p.years[y].realized+p.years[y].income;
   return `
   ${state.sample?`<div class="banner"><span><b>예시 데이터</b>로 채워져 있습니다. 실제 거래내역을 올리면 모든 숫자가 바뀝니다.</span><span class="row"><a class="btn" href="#data">내역 올리기</a><button data-act="clear-sample">예시 지우기</button></span></div>`:''}
-  ${p.warn?`<div class="banner"><span>보유 수량보다 많이 판 거래가 ${p.warn}건 있습니다. 2020년 이전 매수분이 빠졌다면 매수 거래를 추가해 주세요. 지금은 빠진 수량의 원가를 0원으로 계산합니다.</span></div>`:''}
+  ${p.warn?`<div class="banner"><span>보유 수량보다 많이 판 거래가 ${p.warn}건 있습니다. 올린 명세서 기간보다 앞서 산 물량으로 보입니다. 빠진 수량의 원가는 0원으로 계산하니, 아래에서 매수 거래를 추가하면 바로잡힙니다.</span></div>`:''}
   <div class="tiles">
     <div class="tile"><span class="k">총 손익</span><span class="v ${cls(t.total)}">${sgn(t.total)}</span><span class="n">누적 매수금액 대비 ${pct(rate)}</span></div>
     <div class="tile"><span class="k">실현손익</span><span class="v ${cls(t.realized)}">${sgn(t.realized)}</span><span class="n">매도 확정분, 수수료·세금 차감</span></div>
@@ -321,7 +329,7 @@ function viewInvest(){
     <div class="tile"><span class="k">평가손익</span><span class="v ${cls(t.unreal)}">${sgn(t.unreal)}</span><span class="n">보유분 평가액 ${won(t.value)}</span></div>
   </div>
   <section class="card">
-    <div><h2>연도별 확정 손익</h2><p class="sub">그해 매도로 확정한 손익과 배당·이자의 합계입니다. 아직 팔지 않은 평가손익은 들어가지 않습니다.</p></div>
+    <div><h2>연도별 확정 손익</h2><p class="sub">그해 매도로 확정한 손익과 배당·이자의 합계입니다. 아직 팔지 않은 평가손익은 들어가지 않습니다.${pre?` 2019년 이전 확정 손익 ${sgn(pre)}은 총 손익에는 들어가고 차트에서는 뺐습니다.`:''}</p></div>
     ${yearChart(p.years)}
     <div class="legend"><span><i style="background:var(--up)"></i>이익</span><span><i style="background:var(--down)"></i>손실</span></div>
   </section>
@@ -334,7 +342,7 @@ function viewInvest(){
     </table></div>
   </section>
   <section class="card">
-    <div><h2>보유 중인 종목</h2><p class="sub">현재가를 직접 고치면 평가손익이 바뀝니다. 비워 두면 마지막 거래 단가로 계산합니다.</p></div>
+    <div><h2>보유 중인 종목</h2><p class="sub">현재가를 직접 고치면 평가손익이 바뀝니다. 비워 두면 마지막 거래 단가로 계산합니다. 해외 자산은 거래일 환율로 원화 환산한 값입니다.</p></div>
     <div class="scroll"><table>
       <thead><tr><th>종목</th><th class="l">유형</th><th>수량</th><th>평균단가</th><th>현재가</th><th>평가금액</th><th>평가손익</th><th>수익률</th></tr></thead>
       <tbody>${hold.map((h,i)=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td>${num(h.qty,4)}</td><td>${won(h.avg)}</td><td><input type="text" inputmode="numeric" id="px-${i}" data-price="${esc(h.name)}" value="${num(h.cur,2)}" aria-label="${esc(h.name)} 현재가"></td><td>${won(h.value)}</td><td class="${cls(h.unreal)}">${sgn(h.unreal)}</td><td class="${cls(h.unreal)}">${pct(h.cost?h.unreal/h.cost:NaN)}</td></tr>`).join('')||'<tr><td colspan="8">보유 종목이 없습니다.</td></tr>'}</tbody>
@@ -342,7 +350,7 @@ function viewInvest(){
     ${closed.length?`<details><summary>전부 판 종목 ${closed.length}개</summary><div class="scroll"><table><thead><tr><th>종목</th><th class="l">유형</th><th>실현손익</th><th>배당·이자</th></tr></thead><tbody>${closed.map(h=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td class="${cls(h.realized)}">${sgn(h.realized)}</td><td class="${cls(h.income)}">${sgn(h.income)}</td></tr>`).join('')}</tbody></table></div></details>`:''}
   </section>
   <section class="card">
-    <h2>거래 내역 <span class="sub">${state.trades.length}건</span></h2>
+    <h2>거래 내역 <span class="sub">${num(all.length)}건${baseTrades.length?` · 명세서 ${num(baseTrades.length)}건, 직접 추가 ${num(state.trades.length)}건`:''}</span></h2>
     <form class="form" id="tradeForm">
       <label>날짜<input type="date" id="t-date" required value="${TODAY.toISOString().slice(0,10)}"></label>
       <label>유형<select id="t-asset">${ASSETS.map(a=>`<option>${a}</option>`).join('')}</select></label>
@@ -353,10 +361,10 @@ function viewInvest(){
       <label>수수료·세금(원)<input type="text" inputmode="numeric" id="t-fee" value="0"></label>
       <div class="fld">&nbsp;<button class="primary" type="submit">거래 추가</button></div>
     </form>
-    <details ${state.trades.length<=15?'open':''}><summary>전체 거래 보기</summary>
+    <details ${all.length<=15?'open':''}><summary>${all.length>300?'최근 거래 300건 보기':'전체 거래 보기'}</summary>
     <div class="scroll"><table>
       <thead><tr><th>날짜</th><th class="l">유형</th><th class="l">종목</th><th class="l">구분</th><th>수량</th><th>단가</th><th>수수료·세금</th><th></th></tr></thead>
-      <tbody>${recent.map(r=>`<tr><td>${esc(r.date)}</td><td class="l">${esc(r.asset)}</td><td class="l">${esc(r.name)}</td><td class="l">${sideName[r.side]||''}</td><td>${num(r.qty,4)}</td><td>${won(r.price)}</td><td>${won(r.fee||0)}</td><td><button class="mini" data-act="del-trade" data-id="${esc(r.id)}" aria-label="거래 삭제">삭제</button></td></tr>`).join('')}</tbody>
+      <tbody>${recent.map(r=>`<tr><td>${esc(r.date)}</td><td class="l">${esc(r.asset)}</td><td class="l">${esc(r.name)}</td><td class="l">${sideName[r.side]||''}</td><td>${num(r.qty,4)}</td><td>${won(r.price)}</td><td>${won(r.fee||0)}</td><td>${r.base?'<span class="sub">명세서</span>':`<button class="mini" data-act="del-trade" data-id="${esc(r.id)}" aria-label="거래 삭제">삭제</button>`}</td></tr>`).join('')}</tbody>
     </table></div></details>
   </section>`;
 }
@@ -774,7 +782,18 @@ app.addEventListener('dragover',e=>{ const d=e.target.closest('#drop'); if(d){ e
 app.addEventListener('dragleave',e=>{ const d=e.target.closest('#drop'); if(d) d.classList.remove('over'); });
 app.addEventListener('drop',e=>{ const d=e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); if(e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); } });
 
-render(); setStatus(); initRemote();
+function useBase(){          // 명세서 거래가 있으면 예시 거래는 쓰지 않는다
+  if(baseTrades.length && state.sample){ state.trades=[]; state.prices={}; state.sample=false; }
+}
+async function loadBase(){
+  try{
+    const r=await fetch('trades.json'); if(!r.ok) return;
+    const a=await r.json(); if(!Array.isArray(a)) return;
+    baseTrades=a.map((t,i)=>Object.assign({fee:0},t,{id:'b'+i,base:true}));
+    useBase(); render();
+  }catch(e){ /* 함께 게시한 거래 파일 없음 */ }
+}
+render(); setStatus(); loadBase(); initRemote();
 </script>
 </body>
 </html>
