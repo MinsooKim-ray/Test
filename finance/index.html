@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>투자 손익과 연봉 장부</title>
+<meta name="claude:search" content="개인 투자 손익과 연봉을 계산하는 한국어 가계 도구입니다. 거래내역 CSV나 엑셀을 올리면 2020년부터 연도별 실현손익, 보유 종목 평가손익을 보여주고, 종목별로 목표 시점의 주가를 비관·기준·낙관 시나리오로 추정합니다. 연봉 탭은 시급, 주중·주말 초과근무 1시간 수당, 포괄임금 고정연장시간의 무급분을 계산합니다. 탭으로 나뉜 표와 차트 중심의 장부형 화면입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* 레이아웃: 상단 탭 + 한 단 장부. 요약 수치 → 차트 → 표 순서. 한국 시장 관례대로 수익은 빨강, 손실은 파랑. */
+:root{
+  --paper:#f3f5f4; --card:#ffffff; --ink:#17211f; --muted:#5d6b68; --line:#d9dfdc;
+  --accent:#0f5c54; --accent-soft:#e2efec;
+  --up:#c8362b; --down:#1f5fc4; --warn:#9a6700; --warn-soft:#fff4d6;
+  --font-display:"Gowun Batang","Noto Serif KR",serif;
+  --font-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#111716; --card:#1a2220; --ink:#e7eeeb; --muted:#9aa9a5; --line:#2c3835;
+    --accent:#5cc4b6; --accent-soft:#1d3531;
+    --up:#ff7b6e; --down:#6ea8ff; --warn:#e3b341; --warn-soft:#3a2f10;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#111716; --card:#1a2220; --ink:#e7eeeb; --muted:#9aa9a5; --line:#2c3835;
+  --accent:#5cc4b6; --accent-soft:#1d3531;
+  --up:#ff7b6e; --down:#6ea8ff; --warn:#e3b341; --warn-soft:#3a2f10;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.55;-webkit-text-size-adjust:100%}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px 64px}
+header.top{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;justify-content:space-between;padding:22px 0 10px}
+h1{font-family:var(--font-display);font-size:26px;margin:0;letter-spacing:-.01em}
+h2{font-family:var(--font-display);font-size:19px;margin:0 0 4px;text-wrap:balance}
+h3{font-size:15px;font-weight:600;margin:0}
+p{margin:0}
+.sub{color:var(--muted);font-size:13px}
+#status{font-size:12px;color:var(--muted)}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px;overflow-x:auto}
+nav.tabs a{padding:9px 14px;text-decoration:none;color:var(--muted);font-weight:600;border-bottom:3px solid transparent;white-space:nowrap}
+nav.tabs a[aria-current="page"]{color:var(--accent);border-bottom-color:var(--accent)}
+nav.tabs a:hover{color:var(--ink)}
+main{display:flex;flex-direction:column;gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tile{background:var(--card);padding:14px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tile .k{font-size:12px;color:var(--muted)}
+.tile .v{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tile .n{font-size:12px;color:var(--muted)}
+.up{color:var(--up)} .down{color:var(--down)}
+.banner{background:var(--warn-soft);color:var(--ink);border-left:4px solid var(--warn);border-radius:4px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--muted);font-weight:600}
+th:first-child,td:first-child,th.l,td.l{text-align:left}
+tr.sel td{background:var(--accent-soft)}
+tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
+input,select,textarea,button{font:inherit;color:inherit}
+input[type=text],input[type=number],input[type=date],select,textarea{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-width:0;width:100%}
+td input[type=text],td input[type=number]{width:110px;text-align:right;padding:4px 7px}
+textarea{min-height:110px;font-size:13px;font-family:ui-monospace,Menlo,Consolas,monospace}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button,.btn{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 13px;cursor:pointer;font-weight:600;font-size:14px}
+button:hover,.btn:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--card)}
+button.primary:hover{color:var(--card);filter:brightness(1.1)}
+button.mini{padding:2px 8px;font-size:12px;font-weight:500}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.form label,.fld{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid currentColor}
+.pill.ok{color:var(--accent)} .pill.hold{color:var(--warn)} .pill.no{color:var(--muted)}
+.tri{display:grid;grid-template-columns:auto repeat(3,minmax(70px,1fr));gap:6px 8px;align-items:center;font-size:13px}
+.tri .h{font-size:12px;color:var(--muted);text-align:center}
+.tri input{text-align:right}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px}
+@media (max-width:760px){.split{grid-template-columns:minmax(0,1fr)}}
+svg{display:block;width:100%;height:auto}
+svg text{font-family:var(--font-body);font-size:11px;fill:var(--muted);font-variant-numeric:tabular-nums}
+.bar-h{display:flex;height:26px;border-radius:5px;overflow:hidden;border:1px solid var(--line)}
+.bar-h span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+details>summary{cursor:pointer;font-weight:600;color:var(--accent)}
+details[open]>summary{margin-bottom:10px}
+.note{font-size:13px;color:var(--muted);max-width:68ch}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:22px;text-align:center}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.msg{font-size:14px;font-weight:600}
+.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px}
+.scores label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
+.scores select{width:64px}
+@media (prefers-reduced-motion:no-preference){button,nav.tabs a{transition:color .12s,border-color .12s}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>투자 손익과 연봉 장부</h1>
+      <p class="sub">2020년부터의 투자 결과, 종목별 목표 주가, 내 시간의 값을 한곳에서 계산합니다.</p>
+    </div>
+    <span id="status" role="status"></span>
+  </header>
+  <nav class="tabs" aria-label="화면">
+    <a href="#invest" data-tab="invest">투자 손익</a>
+    <a href="#stocks" data-tab="stocks">종목 전망</a>
+    <a href="#salary" data-tab="salary">연봉·시급</a>
+    <a href="#data" data-tab="data">내역 올리기</a>
+  </nav>
+  <main id="app"></main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+'use strict';
+/* ───────── 상태 ───────── */
+const LS = 'money-ledger.v1';
+const TODAY = new Date();
+const ASSETS = ['주식','해외주식','ETF','코인','예적금','채권','부동산','기타'];
+const SCORE_ITEMS = [['growth','실적 성장'],['value','밸류에이션'],['health','재무 건전성'],['payout','주주환원'],['moat','경쟁 우위'],['flow','수급·모멘텀']];
+
+function uid(){ return Math.random().toString(36).slice(2,9); }
+function sampleState(){
+  const t=(date,asset,name,side,qty,price,fee=0)=>({id:uid(),date,asset,name,side,qty,price,fee});
+  return {
+    v:1, sample:true, required:8,
+    salary:{annual:60000000,days:20,hours:8,fixedOT:16.5,basis:'legal209',otMult:1.5,holMult:1.5,holOverMult:2.0,nightAdd:0.5,simWeekday:25,simWeekend:8,simNight:0},
+    trades:[
+      t('2020-03-20','주식','예시전자','buy',100,45000,700),
+      t('2020-11-10','주식','예시전자','sell',40,62000,6100),
+      t('2021-01-15','ETF','예시 미국지수 ETF','buy',30,380000,1700),
+      t('2021-05-10','코인','예시코인','buy',0.5,60000000,15000),
+      t('2022-06-20','코인','예시코인','sell',0.3,28000000,4200),
+      t('2022-12-28','주식','예시전자','income',1,86000,13200),
+      t('2023-02-01','예적금','예시 정기예금','buy',1,10000000,0),
+      t('2024-02-01','예적금','예시 정기예금','sell',1,10420000,64700),
+      t('2024-07-08','주식','예시바이오','buy',50,120000,900),
+      t('2025-03-14','주식','예시바이오','sell',50,95000,9300),
+      t('2025-09-01','ETF','예시 미국지수 ETF','buy',10,520000,800)
+    ],
+    prices:{'예시전자':71000,'예시 미국지수 ETF':610000,'예시코인':135000000},
+    stocks:[
+      {id:uid(),name:'예시전자',price:71000,eps:5200,targetDate:(TODAY.getFullYear()+3)+'-12-31',g:[-2,8,15],per:[9,12,15],div:2.0,scores:{growth:3,value:4,health:5,payout:4,moat:4,flow:3},note:''},
+      {id:uid(),name:'예시플랫폼',price:210000,eps:9000,targetDate:(TODAY.getFullYear()+2)+'-12-31',g:[0,12,20],per:[14,20,26],div:0.5,scores:{growth:4,value:2,health:4,payout:2,moat:4,flow:3},note:''}
+    ]
+  };
+}
+let state = sampleState();
+try{ const raw = localStorage.getItem(LS); if(raw){ const s = JSON.parse(raw); if(s && s.v===1) state = Object.assign(sampleState(), s); } }catch(e){}
+
+/* ───────── 저장: 브라우저 + (가능하면) 계정 저장소 ───────── */
+let db=null, remoteOK=false, remoteChunks=0, dirty=false, pushTimer=null, pushing=Promise.resolve(), lsOK=true;
+function setStatus(t){
+  const el=document.getElementById('status');
+  el.textContent = t || (remoteOK ? '계정에 저장됨' : (lsOK ? '이 브라우저에 저장됨' : '저장소를 쓸 수 없음 · 내역 올리기 탭에서 백업하세요'));
+}
+function save(){
+  dirty=true;
+  try{ localStorage.setItem(LS, JSON.stringify(state)); lsOK=true; }catch(e){ lsOK=false; }
+  if(remoteOK) schedulePush();
+  setStatus();
+}
+function schedulePush(){
+  clearTimeout(pushTimer);
+  setStatus('저장 중…');
+  pushTimer=setTimeout(()=>{ pushing = pushing.then(pushRemote).then(()=>setStatus(), ()=>setStatus('계정 저장 실패 · 브라우저에는 저장됨')); }, 900);
+}
+async function pushRemote(){
+  const CH=150, chunks=[];
+  for(let i=0;i<state.trades.length;i+=CH) chunks.push(state.trades.slice(i,i+CH));
+  for(let i=0;i<chunks.length;i++) await db.doc('app/trades-'+i).set({json:JSON.stringify(chunks[i])});
+  for(let i=chunks.length;i<remoteChunks;i++) await db.doc('app/trades-'+i).delete();
+  remoteChunks=chunks.length;
+  const {trades, ...rest} = state;
+  await db.doc('app/main').set({json:JSON.stringify(rest), tradeChunks:chunks.length, updatedAt:new Date().toISOString()});
+}
+async function initRemote(){
+  if(!window.claude || typeof window.claude.use!=='function') return;
+  try{
+    db = await window.claude.use('db');
+    if(!db) return;
+    const snap = await db.doc('app/main').get();
+    if(snap.exists){
+      const d = snap.data();
+      remoteChunks = d.tradeChunks||0;
+      if(!dirty){
+        const rest = JSON.parse(d.json), trades=[];
+        for(let i=0;i<remoteChunks;i++){
+          const c = await db.doc('app/trades-'+i).get();
+          if(c.exists) trades.push(...JSON.parse(c.data().json));
+        }
+        state = Object.assign(sampleState(), rest, {trades});
+        try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){}
+        render();
+      }
+      remoteOK=true;
+      if(dirty) schedulePush();
+    }else if(!(snap.metadata && snap.metadata.fromCache)){
+      remoteOK=true;                       // 저장된 것이 없음: 사용자가 고칠 때부터 저장
+      if(dirty) schedulePush();
+    }
+    setStatus();
+  }catch(e){ /* 계정 저장소 없음: 브라우저 저장만 사용 */ }
+}
+
+/* ───────── 도구 ───────── */
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function parseNum(v){
+  if(typeof v==='number') return isFinite(v)?v:0;
+  let s=String(v==null?'':v).trim(); if(!s) return 0;
+  const neg=/^\(.*\)$/.test(s)||/^-/.test(s);
+  s=s.replace(/[^0-9.]/g,''); const n=parseFloat(s);
+  return isFinite(n)?(neg?-n:n):0;
+}
+const num = (n,d=0)=> (isFinite(n)?n:0).toLocaleString('ko-KR',{maximumFractionDigits:d,minimumFractionDigits:0});
+const won = n => num(Math.round(n))+'원';
+const sgn = n => (n>0?'+':'')+won(n);
+const cls = n => n>0.5?'up':n<-0.5?'down':'';
+const pct = (n,d=1)=> isFinite(n)?(n>0?'+':'')+(n*100).toFixed(d)+'%':'–';
+function short(n){
+  const a=Math.abs(n), s=n<0?'-':'';
+  if(a>=1e8) return s+(a/1e8).toFixed(a>=1e9?0:1)+'억';
+  if(a>=1e4) return s+num(Math.round(a/1e4))+'만';
+  return s+num(Math.round(a));
+}
+function getRef(path){
+  const segs=path.split('.'); let o=state;
+  for(let i=0;i<segs.length-1;i++){ const s=segs[i]; o = s[0]==='#' ? o.find(x=>x.id===s.slice(1)) : o[s]; }
+  return [o, segs[segs.length-1]];
+}
+function inp(path, kind, extra=''){
+  const [o,k]=getRef(path); let v=o[k];
+  const id='f-'+path.replace(/[^a-zA-Z0-9]/g,'-');
+  if(kind==='won') return `<input type="text" inputmode="numeric" id="${id}" data-path="${path}" data-kind="won" value="${num(v)}" ${extra}>`;
+  if(kind==='num') return `<input type="number" step="any" id="${id}" data-path="${path}" data-kind="num" value="${esc(v)}" ${extra}>`;
+  if(kind==='date') return `<input type="date" id="${id}" data-path="${path}" data-kind="text" value="${esc(v)}" ${extra}>`;
+  return `<input type="text" id="${id}" data-path="${path}" data-kind="text" value="${esc(v)}" ${extra}>`;
+}
+
+/* ───────── 투자 손익 계산 (이동평균법) ───────── */
+function portfolio(){
+  const trades=[...state.trades].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+  const H={}, years={}, classes={}; let warn=0;
+  const Y=y=>years[y]||(years[y]={realized:0,income:0,buy:0});
+  const C=c=>classes[c]||(classes[c]={buy:0,realized:0,income:0,unreal:0,value:0});
+  for(const t of trades){
+    const h=H[t.name]||(H[t.name]={name:t.name,asset:t.asset||'기타',qty:0,cost:0,realized:0,income:0,last:0});
+    if(t.asset) h.asset=t.asset;
+    const y=(t.date||'').slice(0,4)||'?', amt=t.qty*t.price, fee=t.fee||0;
+    if(t.side==='buy'){ h.qty+=t.qty; h.cost+=amt+fee; h.last=t.price; Y(y).buy+=amt+fee; C(h.asset).buy+=amt+fee; }
+    else if(t.side==='sell'){
+      let q=t.qty; if(q>h.qty+1e-9){ warn++; }
+      const basis = h.qty>0 ? h.cost*Math.min(1,q/h.qty) : 0;
+      const r = amt-fee-basis;
+      h.cost-=basis; h.qty=Math.max(0,h.qty-q); if(h.qty<1e-9){h.qty=0;h.cost=0;}
+      h.realized+=r; h.last=t.price; Y(y).realized+=r; C(h.asset).realized+=r;
+    }else if(t.side==='income'){ const r=amt-fee; h.income+=r; Y(y).income+=r; C(h.asset).income+=r; }
+  }
+  const holdings=Object.values(H);
+  const tot={buy:0,realized:0,income:0,unreal:0,value:0,cost:0};
+  for(const h of holdings){
+    h.cur = state.prices[h.name]!=null ? state.prices[h.name] : h.last;
+    h.avg = h.qty>0 ? h.cost/h.qty : 0;
+    h.value = h.qty*h.cur; h.unreal = h.qty>0 ? h.value-h.cost : 0;
+    const c=C(h.asset); c.unreal+=h.unreal; c.value+=h.value;
+    tot.realized+=h.realized; tot.income+=h.income; tot.unreal+=h.unreal; tot.value+=h.value; tot.cost+=h.cost;
+  }
+  for(const y in years) tot.buy+=years[y].buy;
+  tot.total=tot.realized+tot.income+tot.unreal;
+  return {holdings,years,classes,tot,warn};
+}
+
+function yearChart(years){
+  const cy=TODAY.getFullYear(); let first=2020;
+  for(const y in years) if(+y && +y<first) first=+y;
+  const ys=[]; for(let y=first;y<=cy;y++) ys.push(y);
+  const vals=ys.map(y=> years[y] ? years[y].realized+years[y].income : 0);
+  const max=Math.max(0,...vals), min=Math.min(0,...vals), span=(max-min)||1;
+  const W=640,Ht=230,L=10,R=10,T=26,B=26, ph=Ht-T-B, bw=(W-L-R)/ys.length;
+  const y0=T+ph*(max/span);
+  let s=`<svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="연도별 실현손익 막대 차트">`;
+  s+=`<line x1="${L}" x2="${W-R}" y1="${y0}" y2="${y0}" stroke="var(--line)" stroke-width="1.5"/>`;
+  ys.forEach((y,i)=>{
+    const v=vals[i], h=Math.abs(v)/span*ph, x=L+i*bw+bw*0.2, w=bw*0.6, top=v>=0?y0-h:y0;
+    s+=`<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(h,v?1.5:0).toFixed(1)}" rx="2" fill="${v>=0?'var(--up)':'var(--down)'}"><title>${y}년 ${sgn(v)}</title></rect>`;
+    s+=`<text x="${(x+w/2).toFixed(1)}" y="${(v>=0?top-6:top+h+13).toFixed(1)}" text-anchor="middle" style="fill:var(--ink);font-weight:600">${v?(v>0?'+':'')+short(v):'0'}</text>`;
+    s+=`<text x="${(x+w/2).toFixed(1)}" y="${Ht-6}" text-anchor="middle">${y}</text>`;
+  });
+  return s+'</svg>';
+}
+
+function viewInvest(){
+  const p=portfolio(), t=p.tot;
+  const rate = t.buy>0 ? t.total/t.buy : NaN;
+  const hold=p.holdings.filter(h=>h.qty>0).sort((a,b)=>b.value-a.value);
+  const closed=p.holdings.filter(h=>h.qty===0).sort((a,b)=>(b.realized+b.income)-(a.realized+a.income));
+  const cl=Object.entries(p.classes).sort((a,b)=>b[1].buy-a[1].buy);
+  const recent=[...state.trades].sort((a,b)=>a.date<b.date?1:-1);
+  const sideName={buy:'매수',sell:'매도',income:'배당·이자'};
+  return `
+  ${state.sample?`<div class="banner"><span><b>예시 데이터</b>로 채워져 있습니다. 실제 거래내역을 올리면 모든 숫자가 바뀝니다.</span><span class="row"><a class="btn" href="#data">내역 올리기</a><button data-act="clear-sample">예시 지우기</button></span></div>`:''}
+  ${p.warn?`<div class="banner"><span>보유 수량보다 많이 판 거래가 ${p.warn}건 있습니다. 2020년 이전 매수분이 빠졌다면 매수 거래를 추가해 주세요. 지금은 빠진 수량의 원가를 0원으로 계산합니다.</span></div>`:''}
+  <div class="tiles">
+    <div class="tile"><span class="k">총 손익</span><span class="v ${cls(t.total)}">${sgn(t.total)}</span><span class="n">누적 매수금액 대비 ${pct(rate)}</span></div>
+    <div class="tile"><span class="k">실현손익</span><span class="v ${cls(t.realized)}">${sgn(t.realized)}</span><span class="n">매도 확정분, 수수료·세금 차감</span></div>
+    <div class="tile"><span class="k">배당·이자</span><span class="v ${cls(t.income)}">${sgn(t.income)}</span><span class="n">세후 수령액</span></div>
+    <div class="tile"><span class="k">평가손익</span><span class="v ${cls(t.unreal)}">${sgn(t.unreal)}</span><span class="n">보유분 평가액 ${won(t.value)}</span></div>
+  </div>
+  <section class="card">
+    <div><h2>연도별 확정 손익</h2><p class="sub">그해 매도로 확정한 손익과 배당·이자의 합계입니다. 아직 팔지 않은 평가손익은 들어가지 않습니다.</p></div>
+    ${yearChart(p.years)}
+    <div class="legend"><span><i style="background:var(--up)"></i>이익</span><span><i style="background:var(--down)"></i>손실</span></div>
+  </section>
+  <section class="card">
+    <h2>자산 유형별 손익</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>유형</th><th>누적 매수</th><th>실현손익</th><th>배당·이자</th><th>평가손익</th><th>합계</th></tr></thead>
+      <tbody>${cl.map(([k,c])=>{const s=c.realized+c.income+c.unreal;return `<tr><td>${esc(k)}</td><td>${won(c.buy)}</td><td class="${cls(c.realized)}">${sgn(c.realized)}</td><td class="${cls(c.income)}">${sgn(c.income)}</td><td class="${cls(c.unreal)}">${sgn(c.unreal)}</td><td class="${cls(s)}"><b>${sgn(s)}</b></td></tr>`}).join('')||'<tr><td colspan="6">거래가 없습니다.</td></tr>'}</tbody>
+      <tfoot><tr><td>전체</td><td>${won(t.buy)}</td><td class="${cls(t.realized)}">${sgn(t.realized)}</td><td class="${cls(t.income)}">${sgn(t.income)}</td><td class="${cls(t.unreal)}">${sgn(t.unreal)}</td><td class="${cls(t.total)}">${sgn(t.total)}</td></tr></tfoot>
+    </table></div>
+  </section>
+  <section class="card">
+    <div><h2>보유 중인 종목</h2><p class="sub">현재가를 직접 고치면 평가손익이 바뀝니다. 비워 두면 마지막 거래 단가로 계산합니다.</p></div>
+    <div class="scroll"><table>
+      <thead><tr><th>종목</th><th class="l">유형</th><th>수량</th><th>평균단가</th><th>현재가</th><th>평가금액</th><th>평가손익</th><th>수익률</th></tr></thead>
+      <tbody>${hold.map((h,i)=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td>${num(h.qty,4)}</td><td>${won(h.avg)}</td><td><input type="text" inputmode="numeric" id="px-${i}" data-price="${esc(h.name)}" value="${num(h.cur,2)}" aria-label="${esc(h.name)} 현재가"></td><td>${won(h.value)}</td><td class="${cls(h.unreal)}">${sgn(h.unreal)}</td><td class="${cls(h.unreal)}">${pct(h.cost?h.unreal/h.cost:NaN)}</td></tr>`).join('')||'<tr><td colspan="8">보유 종목이 없습니다.</td></tr>'}</tbody>
+    </table></div>
+    ${closed.length?`<details><summary>전부 판 종목 ${closed.length}개</summary><div class="scroll"><table><thead><tr><th>종목</th><th class="l">유형</th><th>실현손익</th><th>배당·이자</th></tr></thead><tbody>${closed.map(h=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td class="${cls(h.realized)}">${sgn(h.realized)}</td><td class="${cls(h.income)}">${sgn(h.income)}</td></tr>`).join('')}</tbody></table></div></details>`:''}
+  </section>
+  <section class="card">
+    <h2>거래 내역 <span class="sub">${state.trades.length}건</span></h2>
+    <form class="form" id="tradeForm">
+      <label>날짜<input type="date" id="t-date" required value="${TODAY.toISOString().slice(0,10)}"></label>
+      <label>유형<select id="t-asset">${ASSETS.map(a=>`<option>${a}</option>`).join('')}</select></label>
+      <label>종목<input type="text" id="t-name" required placeholder="종목명"></label>
+      <label>구분<select id="t-side"><option value="buy">매수</option><option value="sell">매도</option><option value="income">배당·이자</option></select></label>
+      <label>수량<input type="text" inputmode="decimal" id="t-qty" value="1"></label>
+      <label>단가(원)<input type="text" inputmode="numeric" id="t-price" required></label>
+      <label>수수료·세금(원)<input type="text" inputmode="numeric" id="t-fee" value="0"></label>
+      <div class="fld">&nbsp;<button class="primary" type="submit">거래 추가</button></div>
+    </form>
+    <details ${state.trades.length<=15?'open':''}><summary>전체 거래 보기</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>날짜</th><th class="l">유형</th><th class="l">종목</th><th class="l">구분</th><th>수량</th><th>단가</th><th>수수료·세금</th><th></th></tr></thead>
+      <tbody>${recent.map(r=>`<tr><td>${esc(r.date)}</td><td class="l">${esc(r.asset)}</td><td class="l">${esc(r.name)}</td><td class="l">${sideName[r.side]||''}</td><td>${num(r.qty,4)}</td><td>${won(r.price)}</td><td>${won(r.fee||0)}</td><td><button class="mini" data-act="del-trade" data-id="${esc(r.id)}" aria-label="거래 삭제">삭제</button></td></tr>`).join('')}</tbody>
+    </table></div></details>
+  </section>`;
+}
+
+/* ───────── 종목 전망 ───────── */
+function project(s){
+  const years=Math.max(0,(new Date(s.targetDate)-TODAY)/(365.25*864e5));
+  const out=[0,1,2].map(i=>{
+    const target=s.eps*Math.pow(1+s.g[i]/100,years)*s.per[i];
+    const divs=s.price*(s.div/100)*years;
+    const cagr= (years>0.05&&s.price>0&&target+divs>0) ? Math.pow((target+divs)/s.price,1/years)-1 : NaN;
+    return {target,cagr,total:s.price>0?(target+divs)/s.price-1:NaN};
+  });
+  const w=[0.25,0.5,0.25];
+  const expected=out.reduce((a,o,i)=>a+o.target*w[i],0);
+  const vals=SCORE_ITEMS.map(([k])=>+s.scores[k]||0), score=vals.reduce((a,b)=>a+b,0)/vals.length;
+  const base=out[1].cagr, req=state.required/100;
+  let verdict=['hold','보류'];
+  if(base>=req && score>=3.5 && out[0].total>-0.3) verdict=['ok','기준 충족'];
+  else if(!(base>=req) && (score<3 || base<0)) verdict=['no','기준 미달'];
+  return {years,out,expected,score,verdict,curPer:s.eps>0?s.price/s.eps:NaN};
+}
+function fanChart(s,pr,avg){
+  const W=640,H=220,L=14,R=96,T=16,B=26;
+  const pts=[s.price,...pr.out.map(o=>o.target)]; if(avg) pts.push(avg);
+  const max=Math.max(...pts)*1.06, min=Math.min(...pts)*0.92, span=(max-min)||1;
+  const y=v=>T+(H-T-B)*(1-(v-min)/span), x0=L, x1=W-R;
+  const col=['var(--down)','var(--ink)','var(--up)'], lab=['비관','기준','낙관'];
+  let g=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(s.name)} 시나리오별 주가 경로">`;
+  for(let i=0;i<=3;i++){ const yy=T+(H-T-B)*i/3; g+=`<line x1="${L}" x2="${x1}" y1="${yy}" y2="${yy}" stroke="var(--line)" stroke-dasharray="2 4"/>`; }
+  g+=`<polygon points="${x0},${y(s.price)} ${x1},${y(pr.out[2].target)} ${x1},${y(pr.out[0].target)}" fill="var(--accent)" opacity=".10"/>`;
+  if(avg){ g+=`<line x1="${L}" x2="${x1}" y1="${y(avg)}" y2="${y(avg)}" stroke="var(--warn)" stroke-dasharray="5 4"/><text x="${L+4}" y="${y(avg)-5}">내 평균단가 ${short(avg)}</text>`; }
+  // 끝점 라벨이 겹치지 않게 간격 확보
+  const ends=pr.out.map((o,i)=>({i,y:y(o.target)})).sort((a,b)=>a.y-b.y);
+  for(let k=1;k<ends.length;k++) if(ends[k].y-ends[k-1].y<14) ends[k].y=ends[k-1].y+14;
+  pr.out.forEach((o,i)=>{
+    g+=`<line x1="${x0}" y1="${y(s.price)}" x2="${x1}" y2="${y(o.target)}" stroke="${col[i]}" stroke-width="${i===1?2.5:1.5}" ${i===1?'':'stroke-dasharray="6 4"'}/><circle cx="${x1}" cy="${y(o.target)}" r="${i===1?4.5:3.5}" fill="${col[i]}"/>`;
+    const ly=ends.find(e=>e.i===i).y;
+    g+=`<text x="${x1+9}" y="${ly+4}" style="fill:${col[i]};font-weight:600">${lab[i]} ${short(o.target)}</text>`;
+  });
+  g+=`<circle cx="${x0}" cy="${y(s.price)}" r="4" fill="var(--accent)"/>`;
+  g+=`<text x="${L}" y="${H-7}">오늘 ${short(s.price)}</text><text x="${x1}" y="${H-7}" text-anchor="end">${esc(s.targetDate)}</text>`;
+  return g+'</svg>';
+}
+function viewStocks(){
+  const port=portfolio();
+  const rows=state.stocks.map(s=>({s,pr:project(s)})).sort((a,b)=>(b.pr.out[1].cagr||-9)-(a.pr.out[1].cagr||-9));
+  const lab=['비관','기준','낙관'];
+  return `
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <div><h2>종목 비교</h2><p class="sub">기준 시나리오의 연환산 수익률이 높은 순서입니다.</p></div>
+      <label class="fld" style="width:170px">내 요구수익률(연 %)${inp('required','num')}</label>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>종목</th><th>현재가</th><th>목표 시점</th><th>비관</th><th>기준</th><th>낙관</th><th>기준 연수익률</th><th>근거 점수</th><th class="l">판정</th></tr></thead>
+      <tbody>${rows.map(({s,pr})=>`<tr><td>${esc(s.name)}</td><td>${won(s.price)}</td><td>${esc(s.targetDate)}</td><td class="down">${won(pr.out[0].target)}</td><td><b>${won(pr.out[1].target)}</b></td><td class="up">${won(pr.out[2].target)}</td><td class="${cls(pr.out[1].cagr*100)}">${pct(pr.out[1].cagr)}</td><td>${pr.score.toFixed(1)} / 5</td><td class="l"><span class="pill ${pr.verdict[0]}">${pr.verdict[1]}</span></td></tr>`).join('')||'<tr><td colspan="9">종목을 추가해 주세요.</td></tr>'}</tbody>
+    </table></div>
+    <details><summary>주가와 판정을 계산하는 방법</summary>
+      <p class="note">목표 주가 = 현재 주당순이익(EPS) × (1 + 연 성장률)<sup>남은 햇수</sup> × 목표 PER. 연수익률에는 배당수익률을 단순 합산해 넣습니다. 확률 가중 주가는 비관 25%, 기준 50%, 낙관 25%로 평균합니다.<br>
+      판정: 기준 연수익률이 요구수익률 이상이고, 근거 점수가 3.5점 이상이며, 비관 시나리오 손실이 30% 이내면 <b>기준 충족</b>. 기준 연수익률이 요구수익률에 못 미치면서 점수가 3점 미만이거나 수익률이 음수면 <b>기준 미달</b>. 그 밖은 <b>보류</b>입니다.<br>
+      이 숫자는 입력한 가정을 산수로 풀어낸 결과이며 예측이나 투자 권유가 아닙니다. 성장률과 PER 가정이 결과를 거의 다 결정하므로, 증권사 컨센서스나 과거 5년 PER 밴드를 근거로 넣는 것을 권합니다.</p>
+    </details>
+  </section>
+  ${state.stocks.map(s=>{
+    const pr=project(s), h=port.holdings.find(x=>x.name===s.name&&x.qty>0), P='stocks.#'+s.id+'.';
+    return `<section class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2>${esc(s.name)} <span class="pill ${pr.verdict[0]}">${pr.verdict[1]}</span></h2>
+        <button class="mini" data-act="del-stock" data-id="${s.id}">종목 삭제</button>
+      </div>
+      <div class="split">
+        <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+          <div class="form">
+            <label>종목명${inp(P+'name','text')}</label>
+            <label>현재가(원)${inp(P+'price','won')}</label>
+            <label>현재 EPS(원)${inp(P+'eps','won')}</label>
+            <label>투자 종료일${inp(P+'targetDate','date')}</label>
+            <label>배당수익률(연 %)${inp(P+'div','num')}</label>
+          </div>
+          <div class="tri">
+            <span></span><span class="h down">비관</span><span class="h">기준</span><span class="h up">낙관</span>
+            <span>EPS 성장률(연 %)</span>${[0,1,2].map(i=>inp(P+'g.'+i,'num',`aria-label="${lab[i]} EPS 성장률"`)).join('')}
+            <span>목표 PER(배)</span>${[0,1,2].map(i=>inp(P+'per.'+i,'num',`aria-label="${lab[i]} 목표 PER"`)).join('')}
+          </div>
+          <div>
+            <h3>투자 근거 점검 <span class="sub">평균 ${pr.score.toFixed(1)} / 5</span></h3>
+            <div class="scores" style="margin-top:8px">${SCORE_ITEMS.map(([k,n])=>`<label>${n}<select id="sc-${s.id}-${k}" data-path="${P}scores.${k}" data-kind="num">${[1,2,3,4,5].map(v=>`<option ${+s.scores[k]===v?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</div>
+          </div>
+          <label class="fld">근거 메모${inp(P+'note','text','placeholder="예: 2027년 증설 완료, 컨센서스 EPS 6,100원"')}</label>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+          ${fanChart(s,pr,h?h.avg:0)}
+          <div class="scroll"><table>
+            <thead><tr><th>시나리오</th><th>목표 주가</th><th>누적 수익률</th><th>연수익률</th>${h?'<th>내 예상 손익</th>':''}</tr></thead>
+            <tbody>${pr.out.map((o,i)=>`<tr class="${i===1?'sel':''}"><td>${lab[i]}</td><td>${won(o.target)}</td><td class="${cls(o.total*100)}">${pct(o.total)}</td><td class="${cls(o.cagr*100)}">${pct(o.cagr)}</td>${h?`<td class="${cls(o.target-h.avg)}">${sgn((o.target-h.avg)*h.qty)}</td>`:''}</tr>`).join('')}</tbody>
+            <tfoot><tr><td>확률 가중</td><td>${won(pr.expected)}</td><td class="${cls(pr.expected-s.price)}">${pct(s.price?pr.expected/s.price-1:NaN)}</td><td></td>${h?`<td class="${cls(pr.expected-h.avg)}">${sgn((pr.expected-h.avg)*h.qty)}</td>`:''}</tr></tfoot>
+          </table></div>
+          <p class="sub">현재 PER ${isFinite(pr.curPer)?pr.curPer.toFixed(1)+'배':'–'} · 남은 기간 ${pr.years.toFixed(1)}년${h?` · 보유 ${num(h.qty,4)}주, 평균단가 ${won(h.avg)}`:' · 보유 내역 없음'}</p>
+        </div>
+      </div>
+    </section>`}).join('')}
+  <div><button class="primary" data-act="add-stock">종목 추가</button></div>`;
+}
+
+/* ───────── 연봉·시급 ───────── */
+function salaryCalc(){
+  const s=state.salary, monthly=s.annual/12, work=s.days*s.hours;
+  const bases={
+    legal209:{name:'통상임금 209시간',hours:209,desc:'주 40시간에 주휴 8시간을 더한 월 환산. 급여 규정에서 가장 흔한 기준'},
+    incl:{name:'포괄 역산',hours:209+s.fixedOT*s.otMult,desc:`월급 안에 고정연장 ${s.fixedOT}시간분 수당(${s.otMult}배)이 들어 있다고 보고 역산`},
+    actual:{name:'실근무 '+num(work,1)+'시간',hours:work,desc:`월 ${s.days}일 × ${s.hours}시간만으로 나눈 체감 시급`}
+  };
+  for(const k in bases){ const b=bases[k]; b.hourly=monthly/b.hours; b.wd=b.hourly*s.otMult; b.we=b.hourly*s.holMult; b.unpaid=s.fixedOT*b.hourly*s.otMult; }
+  const b=bases[s.basis]||bases.legal209;
+  const realHourly=monthly/(work+s.fixedOT), nominal=monthly/work;
+  const paidWd=Math.max(0,s.simWeekday-s.fixedOT), freeWd=Math.min(s.simWeekday,s.fixedOT);
+  const extra=paidWd*b.wd + s.simWeekend*b.we + s.simNight*b.hourly*s.nightAdd;
+  const lost=freeWd*b.wd;
+  const simHourly=(monthly+extra)/(work+s.simWeekday+s.simWeekend);
+  return {s,monthly,work,bases,b,realHourly,nominal,paidWd,freeWd,extra,lost,simHourly};
+}
+function viewSalary(){
+  const c=salaryCalc(), s=c.s, b=c.b;
+  const totalH=c.work+s.simWeekday+s.simWeekend||1, w=h=>(h/totalH*100).toFixed(2)+'%';
+  return `
+  ${state.sample?`<div class="banner"><span>연봉 6,000만원은 <b>예시</b>입니다. 내 세전 연봉으로 바꿔 주세요.</span></div>`:''}
+  <section class="card">
+    <h2>근로 조건</h2>
+    <div class="form">
+      <label>세전 연봉(원)${inp('salary.annual','won')}</label>
+      <label>월 근무일${inp('salary.days','num')}</label>
+      <label>하루 근무시간${inp('salary.hours','num')}</label>
+      <label>포괄 고정연장(월 시간)${inp('salary.fixedOT','num')}</label>
+    </div>
+    <details><summary>가산율 바꾸기</summary>
+      <div class="form">
+        <label>주중 연장 배율${inp('salary.otMult','num')}</label>
+        <label>휴일 8시간 이내 배율${inp('salary.holMult','num')}</label>
+        <label>휴일 8시간 초과 배율${inp('salary.holOverMult','num')}</label>
+        <label>야간(22~06시) 추가 가산${inp('salary.nightAdd','num')}</label>
+      </div>
+      <p class="note" style="margin-top:8px">기본값은 근로기준법 제56조의 가산율입니다. 회사 규정이 다르면 그 값으로 바꾸세요.</p>
+    </details>
+  </section>
+  <div class="tiles">
+    <div class="tile"><span class="k">내 시급 (${esc(b.name)})</span><span class="v">${won(b.hourly)}</span><span class="n">월급 ${won(c.monthly)}</span></div>
+    <div class="tile"><span class="k">주중 초과근무 1시간</span><span class="v up">+${won(b.wd)}</span><span class="n">월 ${s.fixedOT}시간을 넘긴 뒤부터 · ${s.otMult}배</span></div>
+    <div class="tile"><span class="k">주말 근무 1시간</span><span class="v up">+${won(b.we)}</span><span class="n">8시간 초과분은 ${won(b.hourly*s.holOverMult)} · ${s.holOverMult}배</span></div>
+    <div class="tile"><span class="k">포괄로 못 받는 연장수당</span><span class="v down">${won(-b.unpaid)}</span><span class="n">매달 ${s.fixedOT}시간분 · 연 ${won(b.unpaid*12)}</span></div>
+  </div>
+  <section class="card">
+    <div><h2>시급 산정 기준 3가지</h2><p class="sub">어느 시간으로 나누느냐에 따라 시급이 달라집니다. 선택한 기준이 위·아래 계산에 쓰입니다.</p></div>
+    <div class="scroll"><table>
+      <thead><tr><th>기준</th><th>나누는 시간</th><th>시급</th><th>주중 초과 1시간</th><th>주말 1시간</th><th>포괄 ${s.fixedOT}시간의 값(월)</th></tr></thead>
+      <tbody>${Object.entries(c.bases).map(([k,x])=>`<tr class="${k===s.basis?'sel':''}"><td><label style="display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:230px"><input type="radio" name="basis" id="basis-${k}" data-path="salary.basis" data-kind="text" value="${k}" ${k===s.basis?'checked':''}><span><b>${esc(x.name)}</b><br><span class="sub">${esc(x.desc)}</span></span></label></td><td>${num(x.hours,2)}시간</td><td><b>${won(x.hourly)}</b></td><td>${won(x.wd)}</td><td>${won(x.we)}</td><td>${won(x.unpaid)}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">연봉계약서에 기본급과 고정연장수당이 따로 적혀 있으면 포괄 역산이 실제 통상시급에 가장 가깝습니다. 구분 없이 총액만 적혀 있으면 209시간 기준을 쓰는 회사가 많습니다. 정확한 기준은 계약서와 급여 규정으로 확인해 주세요.</p>
+  </section>
+  <section class="card">
+    <div><h2>포괄임금이 시급에 미치는 영향</h2><p class="sub">월 ${s.days}일 근무 기준 ${num(c.work,1)}시간에 무급 연장 ${s.fixedOT}시간을 다 채웠을 때입니다.</p></div>
+    <div class="tiles">
+      <div class="tile"><span class="k">정시 퇴근 시 시급</span><span class="v">${won(c.nominal)}</span><span class="n">월급 ÷ ${num(c.work,1)}시간</span></div>
+      <div class="tile"><span class="k">${s.fixedOT}시간 야근 시 시급</span><span class="v down">${won(c.realHourly)}</span><span class="n">월급 ÷ ${num(c.work+s.fixedOT,1)}시간</span></div>
+      <div class="tile"><span class="k">시급 하락</span><span class="v down">${pct(c.realHourly/c.nominal-1)}</span><span class="n">시간당 ${won(c.realHourly-c.nominal)}</span></div>
+      <div class="tile"><span class="k">무급 연장시간(연)</span><span class="v">${num(s.fixedOT*12,1)}시간</span><span class="n">하루 ${s.hours}시간 기준 약 ${num(s.fixedOT*12/s.hours,1)}일</span></div>
+    </div>
+  </section>
+  <section class="card">
+    <div><h2>이번 달 계산해 보기</h2><p class="sub">고정연장 ${s.fixedOT}시간은 주중 연장근로에서 먼저 차감하고, 주말 근무는 별도 지급으로 계산합니다.</p></div>
+    <div class="form">
+      <label>주중 초과근무(시간)${inp('salary.simWeekday','num')}</label>
+      <label>주말 근무(시간)${inp('salary.simWeekend','num')}</label>
+      <label>그중 야간 22~06시(시간)${inp('salary.simNight','num')}</label>
+    </div>
+    <div class="bar-h" role="img" aria-label="이번 달 근무시간 구성">
+      <span style="width:${w(c.work)};background:var(--accent)"></span><span style="width:${w(c.freeWd)};background:var(--down)"></span><span style="width:${w(c.paidWd)};background:var(--up)"></span><span style="width:${w(s.simWeekend)};background:var(--warn)"></span>
+    </div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>기본 ${num(c.work,1)}시간</span><span><i style="background:var(--down)"></i>무급 연장 ${num(c.freeWd,1)}시간</span><span><i style="background:var(--up)"></i>유급 연장 ${num(c.paidWd,1)}시간</span><span><i style="background:var(--warn)"></i>주말 ${num(s.simWeekend,1)}시간</span></div>
+    <div class="tiles">
+      <div class="tile"><span class="k">추가로 받는 수당</span><span class="v up">+${won(c.extra)}</span><span class="n">주중 ${won(c.paidWd*b.wd)} · 주말 ${won(s.simWeekend*b.we)} · 야간 ${won(s.simNight*b.hourly*s.nightAdd)}</span></div>
+      <div class="tile"><span class="k">포괄로 사라진 수당</span><span class="v down">${won(-c.lost)}</span><span class="n">무급 ${num(c.freeWd,1)}시간 × ${won(b.wd)}</span></div>
+      <div class="tile"><span class="k">이번 달 세전 수령액</span><span class="v">${won(c.monthly+c.extra)}</span><span class="n">월급 + 추가 수당</span></div>
+      <div class="tile"><span class="k">이번 달 실질 시급</span><span class="v">${won(c.simHourly)}</span><span class="n">총 ${num(totalH,1)}시간 근무 기준</span></div>
+    </div>
+    <p class="note">모든 금액은 세전입니다. 상여·성과급·식대 등 통상임금 포함 여부에 따라 실제 수당은 달라질 수 있습니다.</p>
+  </section>`;
+}
+
+/* ───────── 내역 올리기 ───────── */
+let importMsg='';
+function viewData(){
+  return `
+  <section class="card">
+    <div><h2>거래내역 파일 올리기</h2><p class="sub">CSV 또는 엑셀(xlsx) 파일을 고르거나 끌어다 놓으세요. 파일은 이 화면 안에서만 읽습니다.</p></div>
+    <div class="drop" id="drop">
+      <p>여기에 파일을 놓거나</p>
+      <p style="margin-top:8px"><label class="btn">파일 고르기<input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden></label></p>
+    </div>
+    <label class="row" style="font-size:14px"><input type="checkbox" id="replace" ${state.sample?'checked':''} style="width:auto"> 기존 거래를 지우고 새로 불러오기</label>
+    <label class="fld">또는 표를 복사해 붙여넣기<textarea id="paste" placeholder="날짜,유형,종목,구분,수량,단가,수수료&#10;2020-03-20,주식,삼성전자,매수,100,45000,700"></textarea></label>
+    <div class="row"><button class="primary" data-act="import-paste">붙여넣은 내용 불러오기</button><span class="msg" id="importMsg">${esc(importMsg)}</span></div>
+    <details open><summary>인식하는 열 이름</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>항목</th><th class="l">인식하는 머리글</th><th class="l">비고</th></tr></thead>
+        <tbody>
+          <tr><td>날짜</td><td class="l">날짜, 일자, 거래일, 체결일, date</td><td class="l">2020-03-20, 2020.03.20, 20200320</td></tr>
+          <tr><td>종목</td><td class="l">종목, 종목명, 상품명, name</td><td class="l">필수</td></tr>
+          <tr><td>구분</td><td class="l">구분, 매매구분, 거래구분, 거래유형, side</td><td class="l">매수 / 매도 / 배당·이자·분배금. 입출금은 건너뜁니다</td></tr>
+          <tr><td>수량·단가</td><td class="l">수량, 거래수량 / 단가, 체결단가, 가격</td><td class="l">없으면 금액 열로 대신 계산</td></tr>
+          <tr><td>금액</td><td class="l">금액, 거래금액, 정산금액, amount</td><td class="l">배당·이자는 금액만 있어도 됩니다</td></tr>
+          <tr><td>비용</td><td class="l">수수료, 세금, 제세금, fee, tax</td><td class="l">여러 열이면 합산</td></tr>
+          <tr><td>유형</td><td class="l">유형, 자산, 자산유형, asset</td><td class="l">없으면 주식으로 분류</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note" style="margin-top:8px">해외 자산은 원화로 환산한 단가를 넣어 주세요. 이 장부는 원화 한 가지 통화로 계산합니다.</p>
+    </details>
+  </section>
+  <section class="card">
+    <div><h2>백업과 복원</h2><p class="sub">연봉 설정, 종목 가정, 거래내역 전체를 글자로 복사해 두었다가 다른 기기에서 붙여넣어 복원합니다.</p></div>
+    <div class="row"><button data-act="export">전체 데이터 복사</button><button data-act="restore">붙여넣은 백업으로 복원</button><button data-act="reset" id="resetBtn">전부 지우고 예시로 되돌리기</button></div>
+    <textarea id="backup" aria-label="백업 데이터" placeholder="전체 데이터 복사를 누르면 여기에 표시됩니다. 복원할 때는 백업 글자를 여기에 붙여넣으세요."></textarea>
+  </section>`;
+}
+
+function parseCSV(text){
+  const first=text.split(/\r?\n/)[0]||''; const d=(first.split('\t').length>first.split(',').length)?'\t':',';
+  const rows=[]; let row=[],cur='',q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=ch; }
+    else if(ch==='"') q=true;
+    else if(ch===d){ row.push(cur); cur=''; }
+    else if(ch==='\n'){ row.push(cur); rows.push(row); row=[]; cur=''; }
+    else if(ch!=='\r') cur+=ch;
+  }
+  if(cur||row.length){ row.push(cur); rows.push(row); }
+  return rows;
+}
+function normDate(v){
+  let s=String(v==null?'':v).trim();
+  let m=s.match(/^(\d{4})[-./년\s]*(\d{1,2})[-./월\s]*(\d{1,2})/);
+  if(!m){ m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if(m){ const y=m[3].length===2?'20'+m[3]:m[3]; m=[0,y,m[1],m[2]]; } }
+  return m ? `${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}` : '';
+}
+function rowsToTrades(rows){
+  rows=rows.filter(r=>r&&r.some(c=>String(c==null?'':c).trim()!==''));
+  // 머리글 행 찾기: 날짜·종목 계열 단어가 있는 첫 행
+  let hi=rows.findIndex(r=>r.some(c=>/날짜|일자|거래일|체결일|date/i.test(String(c)))&&r.some(c=>/종목|상품|name|symbol/i.test(String(c))));
+  if(hi<0) return {trades:[],skipped:0,error:'머리글 행을 찾지 못했습니다. 첫 줄에 날짜, 종목, 구분, 수량, 단가 같은 열 이름이 있어야 합니다.'};
+  const head=rows[hi].map(c=>String(c==null?'':c).replace(/\s/g,'').toLowerCase()), used=new Set();
+  const pick=(...keys)=>{ for(const k of keys){ const i=head.findIndex((h,j)=>!used.has(j)&&h.includes(k)); if(i>=0){used.add(i);return i;} } return -1; };
+  const cDate=pick('체결일','거래일','날짜','일자','date');
+  const cName=pick('종목명','종목','상품명','name','symbol','ticker');
+  let cSide=pick('매매구분','거래구분','거래유형','거래종류','side','action');
+  const cAsset=pick('자산유형','자산','유형','asset','class');
+  if(cSide<0) cSide=pick('구분','적요','type');
+  const cQty=pick('수량','qty','quantity');
+  const cPrice=pick('단가','가격','price');
+  const cAmt=pick('정산금액','거래금액','금액','amount');
+  const feeCols=head.map((h,j)=>(!used.has(j)&&/수수료|세금|제세|비용|fee|tax/.test(h))?j:-1).filter(j=>j>=0);
+  const trades=[]; let skipped=0;
+  for(const r of rows.slice(hi+1)){
+    const date=normDate(r[cDate]), name=String(r[cName]==null?'':r[cName]).trim();
+    const sraw=cSide>=0?String(r[cSide]||''):'매수';
+    let side=''; if(/매수|buy|입고|가입/i.test(sraw)) side='buy'; else if(/매도|sell|출고|해지|만기/i.test(sraw)) side='sell'; else if(/배당|이자|분배|dividend|interest/i.test(sraw)) side='income';
+    if(!date||!name||!side){ skipped++; continue; }
+    let qty=cQty>=0?Math.abs(parseNum(r[cQty])):0, price=cPrice>=0?Math.abs(parseNum(r[cPrice])):0;
+    const amt=cAmt>=0?Math.abs(parseNum(r[cAmt])):0;
+    if(side==='income'){ if(amt){qty=1;price=amt;} else if(!qty&&price) qty=1; }
+    else if(!qty&&amt){ qty=1; price=amt; }
+    else if(qty&&!price&&amt){ price=amt/qty; }
+    if(!qty||!price){ skipped++; continue; }
+    const fee=feeCols.reduce((a,j)=>a+Math.abs(parseNum(r[j])),0);
+    const asset=cAsset>=0&&String(r[cAsset]||'').trim()?String(r[cAsset]).trim():'주식';
+    trades.push({id:uid(),date,asset,name,side,qty,price,fee});
+  }
+  return {trades,skipped};
+}
+function applyImport(rows){
+  const res=rowsToTrades(rows);
+  if(res.error){ importMsg=res.error; }
+  else if(!res.trades.length){ importMsg=`불러올 거래를 찾지 못했습니다. 건너뛴 행 ${res.skipped}개. 구분 열에 매수·매도·배당이 있는지 확인해 주세요.`; }
+  else{
+    const rep=document.getElementById('replace'); const replace=rep?rep.checked:false;
+    if(replace||state.sample){ state.trades=res.trades; state.prices={}; } else state.trades.push(...res.trades);
+    state.sample=false; save();
+    importMsg=`거래 ${res.trades.length}건을 불러왔습니다.${res.skipped?` 건너뛴 행 ${res.skipped}개(입출금 등).`:''} 투자 손익 탭에서 확인하세요.`;
+  }
+  rerender();
+}
+async function readFile(file){
+  try{
+    const buf=await file.arrayBuffer();
+    if(/\.xlsx?$/i.test(file.name)){
+      if(!window.XLSX){ importMsg='엑셀 읽기 도구를 불러오지 못했습니다. CSV로 저장해서 올려 주세요.'; return rerender(); }
+      const wb=XLSX.read(buf,{type:'array',cellDates:true});
+      let best=[]; for(const n of wb.SheetNames){ const r=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,dateNF:'yyyy-mm-dd'}); if(r.length>best.length) best=r; }
+      applyImport(best);
+    }else{
+      let text; try{ text=new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ text=new TextDecoder('euc-kr').decode(buf); }
+      applyImport(parseCSV(text.replace(/^﻿/,'')));
+    }
+  }catch(e){ importMsg='파일을 읽지 못했습니다: '+e.message; rerender(); }
+}
+
+/* ───────── 화면 전환과 이벤트 ───────── */
+const VIEWS={invest:viewInvest,stocks:viewStocks,salary:viewSalary,data:viewData};
+const app=document.getElementById('app');
+function tab(){ const h=location.hash.slice(1); return VIEWS[h]?h:'invest'; }
+function render(){
+  const t=tab();
+  document.querySelectorAll('nav.tabs a').forEach(a=>{ if(a.dataset.tab===t) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
+  app.innerHTML=VIEWS[t]();
+}
+function rerender(){
+  requestAnimationFrame(()=>{
+    const a=document.activeElement, id=a&&a.id, y=window.scrollY;
+    render();
+    if(id){ const el=document.getElementById(id); if(el) el.focus({preventScroll:true}); }
+    window.scrollTo(0,y);
+  });
+}
+window.addEventListener('hashchange',()=>{ importMsg=''; render(); window.scrollTo(0,0); });
+
+app.addEventListener('change',e=>{
+  const el=e.target;
+  if(el.dataset.path){
+    const [o,k]=getRef(el.dataset.path), kind=el.dataset.kind;
+    o[k] = kind==='text' ? el.value : parseNum(el.value);
+    save(); rerender();
+  }else if(el.dataset.price!=null){
+    const v=parseNum(el.value); if(v>0) state.prices[el.dataset.price]=v; else delete state.prices[el.dataset.price];
+    save(); rerender();
+  }else if(el.id==='file'&&el.files[0]) readFile(el.files[0]);
+});
+app.addEventListener('submit',e=>{
+  e.preventDefault();
+  if(e.target.id!=='tradeForm') return;
+  const g=id=>document.getElementById(id).value;
+  const t={id:uid(),date:g('t-date'),asset:g('t-asset'),name:g('t-name').trim(),side:g('t-side'),qty:parseNum(g('t-qty'))||1,price:parseNum(g('t-price')),fee:parseNum(g('t-fee'))};
+  if(!t.name||!t.price) return;
+  state.trades.push(t); save(); rerender();
+});
+let resetArmed=false;
+app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act]'); if(!b) return;
+  const act=b.dataset.act;
+  if(act==='del-trade'){ state.trades=state.trades.filter(t=>t.id!==b.dataset.id); save(); rerender(); }
+  else if(act==='clear-sample'){ state.trades=[]; state.prices={}; state.stocks=[]; state.sample=false; save(); rerender(); }
+  else if(act==='add-stock'){
+    state.stocks.push({id:uid(),name:'새 종목',price:50000,eps:4000,targetDate:(TODAY.getFullYear()+3)+'-12-31',g:[0,7,14],per:[8,12,16],div:1,scores:{growth:3,value:3,health:3,payout:3,moat:3,flow:3},note:''});
+    save(); rerender();
+  }
+  else if(act==='del-stock'){ state.stocks=state.stocks.filter(s=>s.id!==b.dataset.id); save(); rerender(); }
+  else if(act==='import-paste'){ const v=document.getElementById('paste').value; if(v.trim()) applyImport(parseCSV(v)); }
+  else if(act==='export'){
+    const ta=document.getElementById('backup'); ta.value=JSON.stringify(state); ta.select();
+    try{ navigator.clipboard.writeText(ta.value).then(()=>{b.textContent='복사했습니다';},()=>{b.textContent='아래 글자를 직접 복사하세요';}); }catch(err){ b.textContent='아래 글자를 직접 복사하세요'; }
+  }
+  else if(act==='restore'){
+    try{ const s=JSON.parse(document.getElementById('backup').value); if(!s||s.v!==1||!Array.isArray(s.trades)) throw 0; state=Object.assign(sampleState(),s); save(); importMsg=''; location.hash='invest'; render(); }
+    catch(err){ b.textContent='백업 형식이 아닙니다. 다시 붙여넣어 주세요'; }
+  }
+  else if(act==='reset'){
+    if(!resetArmed){ resetArmed=true; b.textContent='한 번 더 누르면 전부 지웁니다'; setTimeout(()=>{resetArmed=false; const r=document.getElementById('resetBtn'); if(r) r.textContent='전부 지우고 예시로 되돌리기';},4000); }
+    else{ resetArmed=false; state=sampleState(); save(); rerender(); }
+  }
+});
+app.addEventListener('dragover',e=>{ const d=e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.add('over'); } });
+app.addEventListener('dragleave',e=>{ const d=e.target.closest('#drop'); if(d) d.classList.remove('over'); });
+app.addEventListener('drop',e=>{ const d=e.target.closest('#drop'); if(d){ e.preventDefault(); d.classList.remove('over'); if(e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); } });
+
+render(); setStatus(); initRemote();
+</script>
+</body>
+</html>
