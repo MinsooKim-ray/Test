@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>투자 손익과 연봉 장부</title>
-<meta name="claude:search" content="개인 투자 손익과 연봉을 계산하는 한국어 가계 도구입니다. 거래내역 CSV나 엑셀을 올리면 2020년부터 연도별 실현손익, 보유 종목 평가손익을 보여주고, 종목별로 목표 시점의 주가를 비관·기준·낙관 시나리오로 추정합니다. 연봉 탭은 시급, 주중·주말 초과근무 1시간 수당, 포괄임금 고정연장시간의 무급분을 계산합니다. 탭으로 나뉜 표와 차트 중심의 장부형 화면입니다.">
+<meta name="claude:search" content="개인 투자 손익과 연봉을 계산하는 한국어 가계 도구입니다. 거래내역 CSV나 엑셀을 올리면 2020년부터 연도별 실현손익, 보유 종목 평가손익을 보여주고, 종목별로 목표 시점의 주가를 비관·기준·낙관 시나리오로 추정합니다. 연봉 탭은 기본급·고정시간외수당·기준가급으로 나뉜 월 급여에서 시급, 주중·주말 초과근무 1시간 수당, 포괄임금 고정연장시간의 영향을 계산식과 함께 보여줍니다. 탭으로 나뉜 표와 차트 중심의 장부형 화면입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -132,7 +132,7 @@ function sampleState(){
   const t=(date,asset,name,side,qty,price,fee=0)=>({id:uid(),date,asset,name,side,qty,price,fee});
   return {
     v:1, sample:true, required:8,
-    salary:{annual:60000000,days:20,hours:8,fixedOT:16.5,basis:'legal209',otMult:1.5,holMult:1.5,holOverMult:2.0,nightAdd:0.5,simWeekday:25,simWeekend:8,simNight:0},
+    salary:{example:true,basePay:2500000,fixedOTPay:450000,gajeup:2050000,days:20,hours:8,fixedOT:16.5,basis:'base209',otMult:1.5,holMult:1.5,holOverMult:2.0,nightAdd:0.5,simWeekday:25,simWeekend:8,simNight:0},
     trades:[
       t('2020-03-20','주식','예시전자','buy',100,45000,700),
       t('2020-11-10','주식','예시전자','sell',40,62000,6100),
@@ -153,8 +153,14 @@ function sampleState(){
     ]
   };
 }
+function normalize(s){
+  const out=Object.assign(sampleState(), s);
+  out.salary=Object.assign(sampleState().salary, s.salary||{});
+  if(!['base209','baseActual','all209'].includes(out.salary.basis)) out.salary.basis='base209';
+  return out;
+}
 let state = sampleState();
-try{ const raw = localStorage.getItem(LS); if(raw){ const s = JSON.parse(raw); if(s && s.v===1) state = Object.assign(sampleState(), s); } }catch(e){}
+try{ const raw = localStorage.getItem(LS); if(raw){ const s = JSON.parse(raw); if(s && s.v===1) state = normalize(s); } }catch(e){}
 
 /* ───────── 저장: 브라우저 + (가능하면) 계정 저장소 ───────── */
 let db=null, remoteOK=false, remoteChunks=0, dirty=false, pushTimer=null, pushing=Promise.resolve(), lsOK=true;
@@ -192,12 +198,12 @@ async function initRemote(){
       const d = snap.data();
       remoteChunks = d.tradeChunks||0;
       if(!dirty){
-        const rest = JSON.parse(d.json), trades=[];
+        const rest = JSON.parse(d.json), trades=[], hasTrades = d.tradeChunks!=null;
         for(let i=0;i<remoteChunks;i++){
           const c = await db.doc('app/trades-'+i).get();
           if(c.exists) trades.push(...JSON.parse(c.data().json));
         }
-        state = Object.assign(sampleState(), rest, {trades});
+        state = normalize(rest); if(hasTrades) state.trades=trades;
         try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){}
         render();
       }
@@ -458,34 +464,46 @@ function viewStocks(){
 
 /* ───────── 연봉·시급 ───────── */
 function salaryCalc(){
-  const s=state.salary, monthly=s.annual/12, work=s.days*s.hours;
+  const s=state.salary, monthly=s.basePay+s.fixedOTPay+s.gajeup, work=s.days*s.hours;
   const bases={
-    legal209:{name:'통상임금 209시간',hours:209,desc:'주 40시간에 주휴 8시간을 더한 월 환산. 급여 규정에서 가장 흔한 기준'},
-    incl:{name:'포괄 역산',hours:209+s.fixedOT*s.otMult,desc:`월급 안에 고정연장 ${s.fixedOT}시간분 수당(${s.otMult}배)이 들어 있다고 보고 역산`},
-    actual:{name:'실근무 '+num(work,1)+'시간',hours:work,desc:`월 ${s.days}일 × ${s.hours}시간만으로 나눈 체감 시급`}
+    base209:{name:'기본급 ÷ 209시간',pay:s.basePay,hours:209,desc:'회사 기준. 기본급만 시급에 넣고, 주휴를 포함한 월 209시간으로 나눔'},
+    baseActual:{name:'기본급 ÷ 실근무 '+num(work,1)+'시간',pay:s.basePay,hours:work,desc:`기본급을 월 ${s.days}일 × ${s.hours}시간으로 나눔`},
+    all209:{name:'(기본급 + 기준가급) ÷ 209시간',pay:s.basePay+s.gajeup,hours:209,desc:'기준가급까지 통상임금에 넣는다고 가정한 비교용'}
   };
-  for(const k in bases){ const b=bases[k]; b.hourly=monthly/b.hours; b.wd=b.hourly*s.otMult; b.we=b.hourly*s.holMult; b.unpaid=s.fixedOT*b.hourly*s.otMult; }
-  const b=bases[s.basis]||bases.legal209;
+  for(const k in bases){ const b=bases[k]; b.hourly=b.hours>0?b.pay/b.hours:0; b.wd=b.hourly*s.otMult; b.we=b.hourly*s.holMult; b.otHours=b.wd>0?s.fixedOTPay/b.wd:0; b.legal=s.fixedOT*b.wd; }
+  const b=bases[s.basis]||bases.base209;
   const realHourly=monthly/(work+s.fixedOT), nominal=monthly/work;
   const paidWd=Math.max(0,s.simWeekday-s.fixedOT), freeWd=Math.min(s.simWeekday,s.fixedOT);
   const extra=paidWd*b.wd + s.simWeekend*b.we + s.simNight*b.hourly*s.nightAdd;
-  const lost=freeWd*b.wd;
+  const covered=freeWd*b.wd;
   const simHourly=(monthly+extra)/(work+s.simWeekday+s.simWeekend);
-  return {s,monthly,work,bases,b,realHourly,nominal,paidWd,freeWd,extra,lost,simHourly};
+  return {s,monthly,work,bases,b,realHourly,nominal,paidWd,freeWd,extra,covered,simHourly};
 }
 function viewSalary(){
   const c=salaryCalc(), s=c.s, b=c.b;
   const totalH=c.work+s.simWeekday+s.simWeekend||1, w=h=>(h/totalH*100).toFixed(2)+'%';
+  const gap=s.fixedOTPay-b.legal;
   return `
-  ${state.sample?`<div class="banner"><span>연봉 6,000만원은 <b>예시</b>입니다. 내 세전 연봉으로 바꿔 주세요.</span></div>`:''}
+  ${s.example?`<div class="banner"><span>급여 항목은 <b>예시</b>입니다. 내 월 기본급, 고정시간외수당, 기준가급으로 바꿔 주세요.</span></div>`:''}
   <section class="card">
-    <h2>근로 조건</h2>
+    <div><h2>월 급여 구성</h2><p class="sub">기준급은 기본급과 고정시간외수당으로 나뉘고, 기준가급은 그대로 더합니다.</p></div>
     <div class="form">
-      <label>세전 연봉(원)${inp('salary.annual','won')}</label>
+      <label>기본급(월, 원)${inp('salary.basePay','won')}</label>
+      <label>고정시간외수당(월, 원)${inp('salary.fixedOTPay','won')}</label>
+      <label>기준가급(월, 원)${inp('salary.gajeup','won')}</label>
       <label>월 근무일${inp('salary.days','num')}</label>
       <label>하루 근무시간${inp('salary.hours','num')}</label>
       <label>포괄 고정연장(월 시간)${inp('salary.fixedOT','num')}</label>
     </div>
+    <div class="scroll"><table>
+      <thead><tr><th>항목</th><th>월</th><th>연</th><th>비중</th></tr></thead>
+      <tbody>
+        <tr><td>기준급 · 기본급</td><td>${won(s.basePay)}</td><td>${won(s.basePay*12)}</td><td>${pct(c.monthly?s.basePay/c.monthly:NaN).replace('+','')}</td></tr>
+        <tr><td>기준급 · 고정시간외수당</td><td>${won(s.fixedOTPay)}</td><td>${won(s.fixedOTPay*12)}</td><td>${pct(c.monthly?s.fixedOTPay/c.monthly:NaN).replace('+','')}</td></tr>
+        <tr><td>기준가급</td><td>${won(s.gajeup)}</td><td>${won(s.gajeup*12)}</td><td>${pct(c.monthly?s.gajeup/c.monthly:NaN).replace('+','')}</td></tr>
+      </tbody>
+      <tfoot><tr><td>세전 합계</td><td>${won(c.monthly)}</td><td>${won(c.monthly*12)}</td><td>100%</td></tr></tfoot>
+    </table></div>
     <details><summary>가산율 바꾸기</summary>
       <div class="form">
         <label>주중 연장 배율${inp('salary.otMult','num')}</label>
@@ -497,26 +515,43 @@ function viewSalary(){
     </details>
   </section>
   <div class="tiles">
-    <div class="tile"><span class="k">내 시급 (${esc(b.name)})</span><span class="v">${won(b.hourly)}</span><span class="n">월급 ${won(c.monthly)}</span></div>
-    <div class="tile"><span class="k">주중 초과근무 1시간</span><span class="v up">+${won(b.wd)}</span><span class="n">월 ${s.fixedOT}시간을 넘긴 뒤부터 · ${s.otMult}배</span></div>
-    <div class="tile"><span class="k">주말 근무 1시간</span><span class="v up">+${won(b.we)}</span><span class="n">8시간 초과분은 ${won(b.hourly*s.holOverMult)} · ${s.holOverMult}배</span></div>
-    <div class="tile"><span class="k">포괄로 못 받는 연장수당</span><span class="v down">${won(-b.unpaid)}</span><span class="n">매달 ${s.fixedOT}시간분 · 연 ${won(b.unpaid*12)}</span></div>
+    <div class="tile"><span class="k">내 시급</span><span class="v">${won(b.hourly)}</span><span class="n">${won(b.pay)} ÷ ${num(b.hours,1)}시간</span></div>
+    <div class="tile"><span class="k">주중 초과근무 1시간</span><span class="v up">+${won(b.wd)}</span><span class="n">월 ${s.fixedOT}시간을 넘긴 뒤부터 · 시급 × ${s.otMult}</span></div>
+    <div class="tile"><span class="k">주말 근무 1시간</span><span class="v up">+${won(b.we)}</span><span class="n">8시간 초과분은 ${won(b.hourly*s.holOverMult)} · 시급 × ${s.holOverMult}</span></div>
+    <div class="tile"><span class="k">고정시간외수당이 덮는 시간</span><span class="v">${num(b.otHours,1)}시간</span><span class="n">${won(s.fixedOTPay)} ÷ ${won(b.wd)}</span></div>
   </div>
   <section class="card">
-    <div><h2>시급 산정 기준 3가지</h2><p class="sub">어느 시간으로 나누느냐에 따라 시급이 달라집니다. 선택한 기준이 위·아래 계산에 쓰입니다.</p></div>
+    <div><h2>계산식</h2><p class="sub">선택한 기준(${esc(b.name)})으로 푼 산술식입니다.</p></div>
     <div class="scroll"><table>
-      <thead><tr><th>기준</th><th>나누는 시간</th><th>시급</th><th>주중 초과 1시간</th><th>주말 1시간</th><th>포괄 ${s.fixedOT}시간의 값(월)</th></tr></thead>
-      <tbody>${Object.entries(c.bases).map(([k,x])=>`<tr class="${k===s.basis?'sel':''}"><td><label style="display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:230px"><input type="radio" name="basis" id="basis-${k}" data-path="salary.basis" data-kind="text" value="${k}" ${k===s.basis?'checked':''}><span><b>${esc(x.name)}</b><br><span class="sub">${esc(x.desc)}</span></span></label></td><td>${num(x.hours,2)}시간</td><td><b>${won(x.hourly)}</b></td><td>${won(x.wd)}</td><td>${won(x.we)}</td><td>${won(x.unpaid)}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>항목</th><th class="l">식</th><th>결과</th></tr></thead>
+      <tbody>
+        <tr><td>월 급여</td><td class="l">기본급 ${num(s.basePay)} + 고정시간외수당 ${num(s.fixedOTPay)} + 기준가급 ${num(s.gajeup)}</td><td>${won(c.monthly)}</td></tr>
+        <tr><td>세전 연봉</td><td class="l">월 급여 ${num(c.monthly)} × 12</td><td>${won(c.monthly*12)}</td></tr>
+        <tr class="sel"><td>시급</td><td class="l">${s.basis==='all209'?'(기본급 + 기준가급)':'기본급'} ${num(b.pay)} ÷ ${num(b.hours,1)}시간</td><td><b>${won(b.hourly)}</b></td></tr>
+        <tr><td>주중 초과 1시간</td><td class="l">시급 ${num(b.hourly)} × ${s.otMult}</td><td>${won(b.wd)}</td></tr>
+        <tr><td>주말 1시간 (8시간 이내)</td><td class="l">시급 ${num(b.hourly)} × ${s.holMult}</td><td>${won(b.we)}</td></tr>
+        <tr><td>주말 1시간 (8시간 초과)</td><td class="l">시급 ${num(b.hourly)} × ${s.holOverMult}</td><td>${won(b.hourly*s.holOverMult)}</td></tr>
+        <tr><td>야간 1시간 추가 가산</td><td class="l">시급 ${num(b.hourly)} × ${s.nightAdd}</td><td>${won(b.hourly*s.nightAdd)}</td></tr>
+        <tr><td>고정연장 ${s.fixedOT}시간의 수당 환산</td><td class="l">${s.fixedOT}시간 × 시급 ${num(b.hourly)} × ${s.otMult}</td><td>${won(b.legal)}</td></tr>
+        <tr><td>고정시간외수당이 덮는 시간</td><td class="l">고정시간외수당 ${num(s.fixedOTPay)} ÷ (시급 ${num(b.hourly)} × ${s.otMult})</td><td>${num(b.otHours,2)}시간</td></tr>
+      </tbody>
     </table></div>
-    <p class="note">연봉계약서에 기본급과 고정연장수당이 따로 적혀 있으면 포괄 역산이 실제 통상시급에 가장 가깝습니다. 구분 없이 총액만 적혀 있으면 209시간 기준을 쓰는 회사가 많습니다. 정확한 기준은 계약서와 급여 규정으로 확인해 주세요.</p>
+    <p class="note">고정시간외수당 ${won(s.fixedOTPay)}은 이 시급으로 연장 ${num(b.otHours,1)}시간분입니다. 입력한 고정연장 ${s.fixedOT}시간의 환산액 ${won(b.legal)}보다 <b class="${cls(gap)}">${won(Math.abs(gap))} ${gap>=0?'많습니다':'적습니다'}</b>. 차이가 크면 고정연장 시간이나 시급 분모가 회사 기준과 다른 것이니 급여 규정을 확인해 주세요.</p>
   </section>
   <section class="card">
-    <div><h2>포괄임금이 시급에 미치는 영향</h2><p class="sub">월 ${s.days}일 근무 기준 ${num(c.work,1)}시간에 무급 연장 ${s.fixedOT}시간을 다 채웠을 때입니다.</p></div>
+    <div><h2>시급 산정 기준 3가지</h2><p class="sub">선택한 기준이 위·아래 계산에 쓰입니다.</p></div>
+    <div class="scroll"><table>
+      <thead><tr><th>기준</th><th>나누는 금액</th><th>시간</th><th>시급</th><th>주중 초과 1시간</th><th>주말 1시간</th><th>고정수당이 덮는 시간</th></tr></thead>
+      <tbody>${Object.entries(c.bases).map(([k,x])=>`<tr class="${k===s.basis?'sel':''}"><td><label style="display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:230px"><input type="radio" name="basis" id="basis-${k}" data-path="salary.basis" data-kind="text" value="${k}" ${k===s.basis?'checked':''}><span><b>${esc(x.name)}</b><br><span class="sub">${esc(x.desc)}</span></span></label></td><td>${won(x.pay)}</td><td>${num(x.hours,1)}</td><td><b>${won(x.hourly)}</b></td><td>${won(x.wd)}</td><td>${won(x.we)}</td><td>${num(x.otHours,1)}시간</td></tr>`).join('')}</tbody>
+    </table></div>
+  </section>
+  <section class="card">
+    <div><h2>포괄임금이 시급에 미치는 영향</h2><p class="sub">월 급여 전체 ${won(c.monthly)}을 일한 시간으로 나눈 체감 시급입니다. 월 ${s.days}일 ${num(c.work,1)}시간에 추가 수당 없는 연장 ${s.fixedOT}시간을 다 채웠을 때와 비교합니다.</p></div>
     <div class="tiles">
-      <div class="tile"><span class="k">정시 퇴근 시 시급</span><span class="v">${won(c.nominal)}</span><span class="n">월급 ÷ ${num(c.work,1)}시간</span></div>
-      <div class="tile"><span class="k">${s.fixedOT}시간 야근 시 시급</span><span class="v down">${won(c.realHourly)}</span><span class="n">월급 ÷ ${num(c.work+s.fixedOT,1)}시간</span></div>
-      <div class="tile"><span class="k">시급 하락</span><span class="v down">${pct(c.realHourly/c.nominal-1)}</span><span class="n">시간당 ${won(c.realHourly-c.nominal)}</span></div>
-      <div class="tile"><span class="k">무급 연장시간(연)</span><span class="v">${num(s.fixedOT*12,1)}시간</span><span class="n">하루 ${s.hours}시간 기준 약 ${num(s.fixedOT*12/s.hours,1)}일</span></div>
+      <div class="tile"><span class="k">정시 퇴근 시 체감 시급</span><span class="v">${won(c.nominal)}</span><span class="n">월 급여 ÷ ${num(c.work,1)}시간</span></div>
+      <div class="tile"><span class="k">${s.fixedOT}시간 야근 시 체감 시급</span><span class="v down">${won(c.realHourly)}</span><span class="n">월 급여 ÷ ${num(c.work+s.fixedOT,1)}시간</span></div>
+      <div class="tile"><span class="k">체감 시급 하락</span><span class="v down">${pct(c.realHourly/c.nominal-1)}</span><span class="n">시간당 ${won(c.realHourly-c.nominal)}</span></div>
+      <div class="tile"><span class="k">추가 수당 없는 연장(연)</span><span class="v">${num(s.fixedOT*12,1)}시간</span><span class="n">하루 ${s.hours}시간 기준 약 ${num(s.fixedOT*12/s.hours,1)}일</span></div>
     </div>
   </section>
   <section class="card">
@@ -529,14 +564,14 @@ function viewSalary(){
     <div class="bar-h" role="img" aria-label="이번 달 근무시간 구성">
       <span style="width:${w(c.work)};background:var(--accent)"></span><span style="width:${w(c.freeWd)};background:var(--down)"></span><span style="width:${w(c.paidWd)};background:var(--up)"></span><span style="width:${w(s.simWeekend)};background:var(--warn)"></span>
     </div>
-    <div class="legend"><span><i style="background:var(--accent)"></i>기본 ${num(c.work,1)}시간</span><span><i style="background:var(--down)"></i>무급 연장 ${num(c.freeWd,1)}시간</span><span><i style="background:var(--up)"></i>유급 연장 ${num(c.paidWd,1)}시간</span><span><i style="background:var(--warn)"></i>주말 ${num(s.simWeekend,1)}시간</span></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>기본 ${num(c.work,1)}시간</span><span><i style="background:var(--down)"></i>고정수당에 포함된 연장 ${num(c.freeWd,1)}시간</span><span><i style="background:var(--up)"></i>추가 지급 연장 ${num(c.paidWd,1)}시간</span><span><i style="background:var(--warn)"></i>주말 ${num(s.simWeekend,1)}시간</span></div>
     <div class="tiles">
       <div class="tile"><span class="k">추가로 받는 수당</span><span class="v up">+${won(c.extra)}</span><span class="n">주중 ${won(c.paidWd*b.wd)} · 주말 ${won(s.simWeekend*b.we)} · 야간 ${won(s.simNight*b.hourly*s.nightAdd)}</span></div>
-      <div class="tile"><span class="k">포괄로 사라진 수당</span><span class="v down">${won(-c.lost)}</span><span class="n">무급 ${num(c.freeWd,1)}시간 × ${won(b.wd)}</span></div>
-      <div class="tile"><span class="k">이번 달 세전 수령액</span><span class="v">${won(c.monthly+c.extra)}</span><span class="n">월급 + 추가 수당</span></div>
-      <div class="tile"><span class="k">이번 달 실질 시급</span><span class="v">${won(c.simHourly)}</span><span class="n">총 ${num(totalH,1)}시간 근무 기준</span></div>
+      <div class="tile"><span class="k">추가 지급 없는 연장분</span><span class="v down">${won(c.covered)}</span><span class="n">${num(c.freeWd,1)}시간 × ${won(b.wd)} · 고정수당에 포함</span></div>
+      <div class="tile"><span class="k">이번 달 세전 수령액</span><span class="v">${won(c.monthly+c.extra)}</span><span class="n">월 급여 + 추가 수당</span></div>
+      <div class="tile"><span class="k">이번 달 체감 시급</span><span class="v">${won(c.simHourly)}</span><span class="n">총 ${num(totalH,1)}시간 근무 기준</span></div>
     </div>
-    <p class="note">모든 금액은 세전입니다. 상여·성과급·식대 등 통상임금 포함 여부에 따라 실제 수당은 달라질 수 있습니다.</p>
+    <p class="note">모든 금액은 세전입니다. 상여·성과급은 넣지 않았습니다.</p>
   </section>`;
 }
 
@@ -681,6 +716,7 @@ app.addEventListener('change',e=>{
   if(el.dataset.path){
     const [o,k]=getRef(el.dataset.path), kind=el.dataset.kind;
     o[k] = kind==='text' ? el.value : parseNum(el.value);
+    if(/^salary\.(basePay|fixedOTPay|gajeup)$/.test(el.dataset.path)) state.salary.example=false;
     save(); rerender();
   }else if(el.dataset.price!=null){
     const v=parseNum(el.value); if(v>0) state.prices[el.dataset.price]=v; else delete state.prices[el.dataset.price];
@@ -712,7 +748,7 @@ app.addEventListener('click',e=>{
     try{ navigator.clipboard.writeText(ta.value).then(()=>{b.textContent='복사했습니다';},()=>{b.textContent='아래 글자를 직접 복사하세요';}); }catch(err){ b.textContent='아래 글자를 직접 복사하세요'; }
   }
   else if(act==='restore'){
-    try{ const s=JSON.parse(document.getElementById('backup').value); if(!s||s.v!==1||!Array.isArray(s.trades)) throw 0; state=Object.assign(sampleState(),s); save(); importMsg=''; location.hash='invest'; render(); }
+    try{ const s=JSON.parse(document.getElementById('backup').value); if(!s||s.v!==1||!Array.isArray(s.trades)) throw 0; state=normalize(s); save(); importMsg=''; location.hash='invest'; render(); }
     catch(err){ b.textContent='백업 형식이 아닙니다. 다시 붙여넣어 주세요'; }
   }
   else if(act==='reset'){
