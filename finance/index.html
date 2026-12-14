@@ -97,6 +97,14 @@ details[open]>summary{margin-bottom:10px}
 .scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px}
 .scores label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
 .scores select{width:64px}
+button.sort{background:none;border:0;padding:0;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer}
+th[aria-sort="ascending"] button.sort,th[aria-sort="descending"] button.sort{color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chips .lbl{font-size:12px;color:var(--muted);margin-right:2px}
+.chips button{padding:3px 11px;border-radius:99px;font-size:13px;font-weight:500}
+.chips button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--card)}
+tr.grp td{background:var(--paper);font-weight:700}
+button.link{background:none;border:0;padding:0;font-weight:600;color:var(--accent);cursor:pointer;text-align:left}
 @media (prefers-reduced-motion:no-preference){button,nav.tabs a{transition:color .12s,border-color .12s}}
 </style>
 </head>
@@ -254,6 +262,22 @@ function inp(path, kind, extra=''){
   return `<input type="text" id="${id}" data-path="${path}" data-kind="text" value="${esc(v)}" ${extra}>`;
 }
 
+/* ───────── 화면 상태(저장하지 않음): 정렬·필터 ───────── */
+const ui={h:{key:'value',dir:-1},c:{key:'buy',dir:-1},s:{key:'value',dir:-1},group:true,status:'hold',asset:'전체',open:{}};
+const wonN = v => isFinite(v)?won(v):'–';
+function sortRows(rows,{key,dir}){
+  return rows.sort((a,b)=>{ const x=a[key], y=b[key];
+    if(typeof x==='string'||typeof y==='string') return dir*String(x).localeCompare(String(y),'ko');
+    const fx=isFinite(x), fy=isFinite(y); if(!fx||!fy) return fx?-1:fy?1:0;
+    return dir*(x-y); });
+}
+function th(label,key,scope,left){
+  const on=ui[scope].key===key, d=ui[scope].dir;
+  return `<th${left?' class="l"':''} aria-sort="${on?(d>0?'ascending':'descending'):'none'}"><button class="sort" id="so-${scope}-${key}" data-act="sort" data-scope="${scope}" data-key="${key}">${label}${on?(d>0?' ▲':' ▼'):''}</button></th>`;
+}
+const chip=(act,val,label,on)=>`<button data-act="${act}" data-val="${esc(val)}" id="ch-${act}-${esc(val)}" aria-pressed="${on?'true':'false'}">${esc(label)}</button>`;
+const safeId = s => Array.from(String(s)).map(c=>c.charCodeAt(0).toString(36)).join('');
+
 /* ───────── 투자 손익 계산 (이동평균법) ───────── */
 function portfolio(){
   const trades=baseTrades.concat(state.trades).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(SIDE_RANK[a.side]||0)-(SIDE_RANK[b.side]||0));
@@ -266,7 +290,7 @@ function portfolio(){
     const y=(t.date||'').slice(0,4)||'?', amt=t.qty*t.price, fee=t.fee||0;
     if(t.side==='buy'){ h.qty+=t.qty; h.cost+=amt+fee; h.last=t.price; Y(y).buy+=amt+fee; C(h.asset).buy+=amt+fee; }
     else if(t.side==='sell'){
-      let q=t.qty; if(q>h.qty+1e-9){ warn++; }
+      let q=t.qty; if(q-h.qty>Math.max(1e-9,q*2e-3)){ warn++; }   // 소수점 반올림 수준의 차이는 경고하지 않음
       const basis = h.qty>0 ? h.cost*Math.min(1,q/h.qty) : 0;
       const r = amt-fee-basis;
       h.cost-=basis; h.qty=Math.max(0,h.qty-q); if(h.qty<1e-9){h.qty=0;h.cost=0;}
@@ -281,6 +305,7 @@ function portfolio(){
   const tot={buy:0,realized:0,income:0,unreal:0,value:0,cost:0};
   for(const h of holdings){
     h.cur = state.prices[h.name]!=null ? state.prices[h.name] : h.last;
+    if(h.qty>0 && h.qty*h.cur<10 && h.cost<10){ h.qty=0; h.cost=0; }   // 10원 미만 자투리는 보유로 보지 않음
     h.avg = h.qty>0 ? h.cost/h.qty : 0;
     h.value = h.qty*h.cur; h.unreal = h.qty>0 ? h.value-h.cost : 0;
     const c=C(h.asset); c.unreal+=h.unreal; c.value+=h.value;
@@ -312,9 +337,22 @@ function yearChart(years){
 function viewInvest(){
   const p=portfolio(), t=p.tot;
   const rate = t.buy>0 ? t.total/t.buy : NaN;
-  const hold=p.holdings.filter(h=>h.qty>0).sort((a,b)=>b.value-a.value);
-  const closed=p.holdings.filter(h=>h.qty===0).sort((a,b)=>(b.realized+b.income)-(a.realized+a.income));
-  const cl=Object.entries(p.classes).sort((a,b)=>b[1].buy-a[1].buy);
+  const items=p.holdings.map(h=>Object.assign({},h,{total:h.realized+h.income+h.unreal,rate:h.qty>0&&h.cost?h.unreal/h.cost:NaN,status:h.qty>0?'hold':'closed'}));
+  const types=ASSETS.filter(a=>items.some(h=>h.asset===a)).concat([...new Set(items.map(h=>h.asset))].filter(a=>!ASSETS.includes(a)));
+  if(ui.asset!=='전체'&&!types.includes(ui.asset)) ui.asset='전체';
+  const shown=sortRows(items.filter(h=>(ui.status==='all'||h.status===ui.status)&&(ui.asset==='전체'||h.asset===ui.asset)),ui.h);
+  const hrow=h=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td>${h.qty>0?num(h.qty,4):'–'}</td><td>${h.qty>0?won(h.avg):'–'}</td><td>${h.qty>0?`<input type="text" inputmode="numeric" id="px-${safeId(h.name)}" data-price="${esc(h.name)}" value="${num(h.cur,2)}" aria-label="${esc(h.name)} 현재가">`:'–'}</td><td>${h.qty>0?won(h.value):'–'}</td><td class="${cls(h.unreal)}">${h.qty>0?sgn(h.unreal):'–'}</td><td class="${cls(h.unreal)}">${pct(h.rate)}</td><td class="${cls(h.realized)}">${sgn(h.realized)}</td><td class="${cls(h.income)}">${sgn(h.income)}</td><td class="${cls(h.total)}"><b>${sgn(h.total)}</b></td></tr>`;
+  const sum=(a,k)=>a.reduce((x,h)=>x+(h[k]||0),0);
+  const srow=(label,a,c)=>{ const cost=sum(a.filter(h=>h.qty>0),'cost'), u=sum(a,'unreal'), r=sum(a,'realized'), i=sum(a,'income');
+    return `<tr class="${c}"><td colspan="5">${label}</td><td>${won(sum(a,'value'))}</td><td class="${cls(u)}">${sgn(u)}</td><td class="${cls(u)}">${pct(cost?u/cost:NaN)}</td><td class="${cls(r)}">${sgn(r)}</td><td class="${cls(i)}">${sgn(i)}</td><td class="${cls(u+r+i)}">${sgn(u+r+i)}</td></tr>`; };
+  let body='';
+  if(ui.group){
+    const addKey=['value','unreal','realized','income','total'].includes(ui.h.key)?ui.h.key:'value';
+    const gs=types.map(a=>({a,rows:shown.filter(h=>h.asset===a)})).filter(g=>g.rows.length).map(g=>Object.assign(g,{k:sum(g.rows,addKey)}));
+    gs.sort((x,y)=>(['name','asset'].includes(ui.h.key)?0:ui.h.dir*(x.k-y.k)));
+    body=gs.map(g=>srow(`${esc(g.a)} <span class="sub">${g.rows.length}종목</span>`,g.rows,'grp')+g.rows.map(hrow).join('')).join('');
+  }else body=shown.map(hrow).join('');
+  const cl=sortRows(Object.entries(p.classes).map(([k,c])=>Object.assign({name:k,total:c.realized+c.income+c.unreal},c)),ui.c);
   const all=baseTrades.concat(state.trades);
   const recent=[...all].sort((a,b)=>a.date<b.date?1:-1).slice(0,300);
   const sideName={buy:'매수',sell:'매도',income:'배당·이자',out:'타사 출고',adj:'분할·병합'};
@@ -334,20 +372,22 @@ function viewInvest(){
     <div class="legend"><span><i style="background:var(--up)"></i>이익</span><span><i style="background:var(--down)"></i>손실</span></div>
   </section>
   <section class="card">
-    <h2>자산 유형별 손익</h2>
+    <div><h2>자산 유형별 손익</h2><p class="sub">머리글을 누르면 정렬되고, 유형 이름을 누르면 아래 종목 표가 그 유형만 보여줍니다.</p></div>
     <div class="scroll"><table>
-      <thead><tr><th>유형</th><th>누적 매수</th><th>실현손익</th><th>배당·이자</th><th>평가손익</th><th>합계</th></tr></thead>
-      <tbody>${cl.map(([k,c])=>{const s=c.realized+c.income+c.unreal;return `<tr><td>${esc(k)}</td><td>${won(c.buy)}</td><td class="${cls(c.realized)}">${sgn(c.realized)}</td><td class="${cls(c.income)}">${sgn(c.income)}</td><td class="${cls(c.unreal)}">${sgn(c.unreal)}</td><td class="${cls(s)}"><b>${sgn(s)}</b></td></tr>`}).join('')||'<tr><td colspan="6">거래가 없습니다.</td></tr>'}</tbody>
-      <tfoot><tr><td>전체</td><td>${won(t.buy)}</td><td class="${cls(t.realized)}">${sgn(t.realized)}</td><td class="${cls(t.income)}">${sgn(t.income)}</td><td class="${cls(t.unreal)}">${sgn(t.unreal)}</td><td class="${cls(t.total)}">${sgn(t.total)}</td></tr></tfoot>
+      <thead><tr>${th('유형','name','c')}${th('누적 매수','buy','c')}${th('실현손익','realized','c')}${th('배당·이자','income','c')}${th('평가금액','value','c')}${th('평가손익','unreal','c')}${th('합계','total','c')}</tr></thead>
+      <tbody>${cl.map(c=>`<tr class="${ui.asset===c.name?'sel':''}"><td><button class="link" data-act="f-asset" data-val="${esc(c.name)}" id="cl-${safeId(c.name)}">${esc(c.name)}</button></td><td>${won(c.buy)}</td><td class="${cls(c.realized)}">${sgn(c.realized)}</td><td class="${cls(c.income)}">${sgn(c.income)}</td><td>${won(c.value)}</td><td class="${cls(c.unreal)}">${sgn(c.unreal)}</td><td class="${cls(c.total)}"><b>${sgn(c.total)}</b></td></tr>`).join('')||'<tr><td colspan="7">거래가 없습니다.</td></tr>'}</tbody>
+      <tfoot><tr><td>전체</td><td>${won(t.buy)}</td><td class="${cls(t.realized)}">${sgn(t.realized)}</td><td class="${cls(t.income)}">${sgn(t.income)}</td><td>${won(t.value)}</td><td class="${cls(t.unreal)}">${sgn(t.unreal)}</td><td class="${cls(t.total)}">${sgn(t.total)}</td></tr></tfoot>
     </table></div>
   </section>
   <section class="card">
-    <div><h2>보유 중인 종목</h2><p class="sub">현재가를 직접 고치면 평가손익이 바뀝니다. 비워 두면 마지막 거래 단가로 계산합니다. 해외 자산은 거래일 환율로 원화 환산한 값입니다.</p></div>
+    <div><h2>종목별 손익</h2><p class="sub">머리글을 누르면 그 항목으로 정렬됩니다. 현재가를 고치면 평가손익이 바뀌고, 비워 두면 마지막 거래 단가로 계산합니다. 해외 자산은 거래일 환율로 원화 환산한 값입니다.</p></div>
+    <div class="chips"><span class="lbl">유형</span>${chip('f-asset','전체','전체',ui.asset==='전체')}${types.map(a=>chip('f-asset',a,a,ui.asset===a)).join('')}</div>
+    <div class="chips"><span class="lbl">상태</span>${chip('f-status','hold','보유 중',ui.status==='hold')}${chip('f-status','closed','전부 매도',ui.status==='closed')}${chip('f-status','all','전체',ui.status==='all')}<span class="lbl" style="margin-left:10px">보기</span>${chip('f-group','1','유형별로 묶기',ui.group)}${chip('f-group','0','한 줄로',!ui.group)}</div>
     <div class="scroll"><table>
-      <thead><tr><th>종목</th><th class="l">유형</th><th>수량</th><th>평균단가</th><th>현재가</th><th>평가금액</th><th>평가손익</th><th>수익률</th></tr></thead>
-      <tbody>${hold.map((h,i)=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td>${num(h.qty,4)}</td><td>${won(h.avg)}</td><td><input type="text" inputmode="numeric" id="px-${i}" data-price="${esc(h.name)}" value="${num(h.cur,2)}" aria-label="${esc(h.name)} 현재가"></td><td>${won(h.value)}</td><td class="${cls(h.unreal)}">${sgn(h.unreal)}</td><td class="${cls(h.unreal)}">${pct(h.cost?h.unreal/h.cost:NaN)}</td></tr>`).join('')||'<tr><td colspan="8">보유 종목이 없습니다.</td></tr>'}</tbody>
+      <thead><tr>${th('종목','name','h')}${th('유형','asset','h',1)}${th('수량','qty','h')}${th('평균단가','avg','h')}${th('현재가','cur','h')}${th('평가금액','value','h')}${th('평가손익','unreal','h')}${th('수익률','rate','h')}${th('실현손익','realized','h')}${th('배당·이자','income','h')}${th('합계','total','h')}</tr></thead>
+      <tbody>${body||'<tr><td colspan="11">조건에 맞는 종목이 없습니다.</td></tr>'}</tbody>
+      ${shown.length?`<tfoot>${srow(`표시된 ${shown.length}종목 합계`,shown,'')}</tfoot>`:''}
     </table></div>
-    ${closed.length?`<details><summary>전부 판 종목 ${closed.length}개</summary><div class="scroll"><table><thead><tr><th>종목</th><th class="l">유형</th><th>실현손익</th><th>배당·이자</th></tr></thead><tbody>${closed.map(h=>`<tr><td>${esc(h.name)}</td><td class="l">${esc(h.asset)}</td><td class="${cls(h.realized)}">${sgn(h.realized)}</td><td class="${cls(h.income)}">${sgn(h.income)}</td></tr>`).join('')}</tbody></table></div></details>`:''}
   </section>
   <section class="card">
     <h2>거래 내역 <span class="sub">${num(all.length)}건${baseTrades.length?` · 명세서 ${num(baseTrades.length)}건, 직접 추가 ${num(state.trades.length)}건`:''}</span></h2>
@@ -370,8 +410,29 @@ function viewInvest(){
 }
 
 /* ───────── 종목 전망 ───────── */
+let seeds={};                 // 종목별 출발 가정(함께 게시한 stocks.json). 없으면 EPS를 직접 넣는다
+function syncStocks(port){     // 보유 중인 주식을 종목 전망에 자동으로 올린다
+  if(!baseTrades.length) return;
+  state.hiddenStocks=state.hiddenStocks||[];
+  state.stocks=state.stocks.filter(s=>!/^예시/.test(s.name));
+  for(const h of port.holdings){
+    if(h.qty<=0||!(h.asset==='주식'||h.asset==='해외주식')) continue;
+    let s=state.stocks.find(x=>x.name===h.name);
+    if(!s){
+      if(state.hiddenStocks.includes(h.name)) continue;
+      const d=seeds[h.name]||{};
+      s={id:uid(),name:h.name,linked:true,price:h.cur,eps:d.per>0?Math.round(h.cur/d.per):0,targetDate:(TODAY.getFullYear()+3)+'-12-31',g:(d.g||[0,7,14]).slice(),per:(d.tper||[10,14,18]).slice(),div:d.div||0,scores:Object.assign({growth:3,value:3,health:3,payout:3,moat:3,flow:3},d.scores),note:d.note||''};
+      state.stocks.push(s);
+    }
+    if(s.linked) s.price=h.cur;
+  }
+}
 function project(s){
   const years=Math.max(0,(new Date(s.targetDate)-TODAY)/(365.25*864e5));
+  if(!(s.eps>0)){
+    const vals=SCORE_ITEMS.map(([k])=>+s.scores[k]||0);
+    return {na:true,years,out:[0,1,2].map(()=>({target:NaN,cagr:NaN,total:NaN})),expected:NaN,score:vals.reduce((a,b)=>a+b,0)/vals.length,verdict:['no','EPS 입력 필요'],curPer:NaN};
+  }
   const out=[0,1,2].map(i=>{
     const target=s.eps*Math.pow(1+s.g[i]/100,years)*s.per[i];
     const divs=s.price*(s.div/100)*years;
@@ -410,33 +471,38 @@ function fanChart(s,pr,avg){
   return g+'</svg>';
 }
 function viewStocks(){
-  const port=portfolio();
-  const rows=state.stocks.map(s=>({s,pr:project(s)})).sort((a,b)=>(b.pr.out[1].cagr||-9)-(a.pr.out[1].cagr||-9));
-  const lab=['비관','기준','낙관'];
+  const port=portfolio(); syncStocks(port);
+  const rows=sortRows(state.stocks.map(s=>{ const pr=project(s), h=port.holdings.find(x=>x.name===s.name&&x.qty>0);
+    return {s,pr,h,name:s.name,price:s.price,value:h?h.value:NaN,avg:h?h.avg:NaN,rate:h&&h.cost?h.unreal/h.cost:NaN,target:pr.out[1].target,cagr:pr.out[1].cagr,gain:h?(pr.out[1].target-h.avg)*h.qty:NaN,score:pr.score}; }),ui.s);
+  const lab=['비관','기준','낙관'], held=rows.filter(r=>r.h), needEps=rows.filter(r=>r.pr.na).length;
+  const sumGain=held.reduce((a,r)=>a+(isFinite(r.gain)?r.gain:0),0), sumVal=held.reduce((a,r)=>a+r.value,0);
   return `
   <section class="card">
     <div class="row" style="justify-content:space-between">
-      <div><h2>종목 비교</h2><p class="sub">기준 시나리오의 연환산 수익률이 높은 순서입니다.</p></div>
+      <div><h2>종목 비교</h2><p class="sub">보유 중인 주식이 자동으로 올라옵니다. 머리글을 누르면 정렬되고, 종목 이름을 누르면 아래에서 가정을 고칠 수 있습니다.</p></div>
       <label class="fld" style="width:170px">내 요구수익률(연 %)${inp('required','num')}</label>
     </div>
+    ${needEps?`<div class="banner"><span>${needEps}개 종목은 EPS가 없어 목표 주가를 계산하지 못했습니다. 적자 기업이거나 자료가 없는 종목입니다. 흑자 전환 뒤의 예상 EPS를 넣으면 계산됩니다.</span></div>`:''}
     <div class="scroll"><table>
-      <thead><tr><th>종목</th><th>현재가</th><th>목표 시점</th><th>비관</th><th>기준</th><th>낙관</th><th>기준 연수익률</th><th>근거 점수</th><th class="l">판정</th></tr></thead>
-      <tbody>${rows.map(({s,pr})=>`<tr><td>${esc(s.name)}</td><td>${won(s.price)}</td><td>${esc(s.targetDate)}</td><td class="down">${won(pr.out[0].target)}</td><td><b>${won(pr.out[1].target)}</b></td><td class="up">${won(pr.out[2].target)}</td><td class="${cls(pr.out[1].cagr*100)}">${pct(pr.out[1].cagr)}</td><td>${pr.score.toFixed(1)} / 5</td><td class="l"><span class="pill ${pr.verdict[0]}">${pr.verdict[1]}</span></td></tr>`).join('')||'<tr><td colspan="9">종목을 추가해 주세요.</td></tr>'}</tbody>
+      <thead><tr>${th('종목','name','s')}${th('보유 평가액','value','s')}${th('현재가','price','s')}${th('내 평균단가','avg','s')}${th('현재 수익률','rate','s')}${th('기준 목표가','target','s')}${th('기준 연수익률','cagr','s')}${th('기준 시 내 손익','gain','s')}${th('근거 점수','score','s')}<th class="l">판정</th></tr></thead>
+      <tbody>${rows.map(({s,pr,h,value,avg,rate,gain})=>`<tr><td><button class="link" data-act="open-stock" data-val="${esc(s.name)}" id="os-${s.id}">${esc(s.name)}</button></td><td>${wonN(value)}</td><td>${won(s.price)}</td><td>${wonN(avg)}</td><td class="${cls(rate*100)}">${pct(rate)}</td><td><b>${wonN(pr.out[1].target)}</b></td><td class="${cls(pr.out[1].cagr*100)}">${pct(pr.out[1].cagr)}</td><td class="${cls(gain)}">${isFinite(gain)?sgn(gain):'–'}</td><td>${pr.score.toFixed(1)} / 5</td><td class="l"><span class="pill ${pr.verdict[0]}">${pr.verdict[1]}</span></td></tr>`).join('')||'<tr><td colspan="10">종목을 추가해 주세요.</td></tr>'}</tbody>
+      ${held.length?`<tfoot><tr><td>보유 ${held.length}종목</td><td>${won(sumVal)}</td><td colspan="5"></td><td class="${cls(sumGain)}">${sgn(sumGain)}</td><td colspan="2"></td></tr></tfoot>`:''}
     </table></div>
     <details><summary>주가와 판정을 계산하는 방법</summary>
-      <p class="note">목표 주가 = 현재 주당순이익(EPS) × (1 + 연 성장률)<sup>남은 햇수</sup> × 목표 PER. 연수익률에는 배당수익률을 단순 합산해 넣습니다. 확률 가중 주가는 비관 25%, 기준 50%, 낙관 25%로 평균합니다.<br>
+      <p class="note">목표 주가 = 현재 주당순이익(EPS) × (1 + 연 성장률)<sup>남은 햇수</sup> × 목표 PER. 연수익률에는 배당수익률을 단순 합산해 넣습니다. 확률 가중 주가는 비관 25%, 기준 50%, 낙관 25%로 평균합니다. 해외 주식은 원화로 환산한 가격과 EPS를 쓰며 환율 변동은 반영하지 않습니다.<br>
       판정: 기준 연수익률이 요구수익률 이상이고, 근거 점수가 3.5점 이상이며, 비관 시나리오 손실이 30% 이내면 <b>기준 충족</b>. 기준 연수익률이 요구수익률에 못 미치면서 점수가 3점 미만이거나 수익률이 음수면 <b>기준 미달</b>. 그 밖은 <b>보류</b>입니다.<br>
-      이 숫자는 입력한 가정을 산수로 풀어낸 결과이며 예측이나 투자 권유가 아닙니다. 성장률과 PER 가정이 결과를 거의 다 결정하므로, 증권사 컨센서스나 과거 5년 PER 밴드를 근거로 넣는 것을 권합니다.</p>
+      이 숫자는 입력한 가정을 산수로 풀어낸 결과이며 예측이나 투자 권유가 아닙니다. 처음 채워진 EPS·성장률·PER는 출발점으로 넣은 대략의 값이므로, 증권사 컨센서스나 과거 5년 PER 밴드로 바꿔 넣는 것을 권합니다.</p>
     </details>
   </section>
-  ${state.stocks.map(s=>{
-    const pr=project(s), h=port.holdings.find(x=>x.name===s.name&&x.qty>0), P='stocks.#'+s.id+'.';
-    return `<section class="card">
+  ${rows.map(({s,pr,h})=>{
+    const P='stocks.#'+s.id+'.', open=!!ui.open[s.name];
+    return `<section class="card" id="card-${s.id}">
       <div class="row" style="justify-content:space-between">
         <h2>${esc(s.name)} <span class="pill ${pr.verdict[0]}">${pr.verdict[1]}</span></h2>
-        <button class="mini" data-act="del-stock" data-id="${s.id}">종목 삭제</button>
+        <span class="row"><button class="mini" data-act="open-stock" data-val="${esc(s.name)}" id="tg-${s.id}" aria-expanded="${open}">${open?'접기':'가정 고치기'}</button><button class="mini" data-act="del-stock" data-id="${s.id}">종목 삭제</button></span>
       </div>
-      <div class="split">
+      <p class="sub">현재가 ${won(s.price)} · 기준 목표가 ${wonN(pr.out[1].target)} (${pct(pr.out[1].cagr)}/년) · 현재 PER ${isFinite(pr.curPer)?pr.curPer.toFixed(1)+'배':'–'} · 남은 기간 ${pr.years.toFixed(1)}년${h?` · 보유 ${num(h.qty,4)}주, 평균단가 ${won(h.avg)}`:' · 보유 내역 없음'}</p>
+      ${open?`<div class="split">
         <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
           <div class="form">
             <label>종목명${inp(P+'name','text')}</label>
@@ -457,15 +523,14 @@ function viewStocks(){
           <label class="fld">근거 메모${inp(P+'note','text','placeholder="예: 2027년 증설 완료, 컨센서스 EPS 6,100원"')}</label>
         </div>
         <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
-          ${fanChart(s,pr,h?h.avg:0)}
+          ${pr.na?'<p class="note">EPS가 0 이하이면 이 방식으로 목표 주가를 계산할 수 없습니다. 흑자 전환 뒤의 예상 EPS를 넣어 주세요.</p>':`${fanChart(s,pr,h?h.avg:0)}
           <div class="scroll"><table>
             <thead><tr><th>시나리오</th><th>목표 주가</th><th>누적 수익률</th><th>연수익률</th>${h?'<th>내 예상 손익</th>':''}</tr></thead>
             <tbody>${pr.out.map((o,i)=>`<tr class="${i===1?'sel':''}"><td>${lab[i]}</td><td>${won(o.target)}</td><td class="${cls(o.total*100)}">${pct(o.total)}</td><td class="${cls(o.cagr*100)}">${pct(o.cagr)}</td>${h?`<td class="${cls(o.target-h.avg)}">${sgn((o.target-h.avg)*h.qty)}</td>`:''}</tr>`).join('')}</tbody>
             <tfoot><tr><td>확률 가중</td><td>${won(pr.expected)}</td><td class="${cls(pr.expected-s.price)}">${pct(s.price?pr.expected/s.price-1:NaN)}</td><td></td>${h?`<td class="${cls(pr.expected-h.avg)}">${sgn((pr.expected-h.avg)*h.qty)}</td>`:''}</tr></tfoot>
-          </table></div>
-          <p class="sub">현재 PER ${isFinite(pr.curPer)?pr.curPer.toFixed(1)+'배':'–'} · 남은 기간 ${pr.years.toFixed(1)}년${h?` · 보유 ${num(h.qty,4)}주, 평균단가 ${won(h.avg)}`:' · 보유 내역 없음'}</p>
+          </table></div>`}
         </div>
-      </div>
+      </div>`:''}
     </section>`}).join('')}
   <div><button class="primary" data-act="add-stock">종목 추가</button></div>`;
 }
@@ -738,6 +803,8 @@ app.addEventListener('change',e=>{
   if(el.dataset.path){
     const [o,k]=getRef(el.dataset.path), kind=el.dataset.kind;
     o[k] = kind==='text' ? el.value : parseNum(el.value);
+    if(/^stocks\.#[^.]+\.price$/.test(el.dataset.path) && o.linked && o[k]>0) state.prices[o.name]=o[k];     // 보유 종목이면 투자 손익의 현재가도 함께 바꾼다
+    if(/^stocks\.#[^.]+\.name$/.test(el.dataset.path)) o.linked=false;
     if(/^salary\.(basePay|fixedOTPay|gajeup)$/.test(el.dataset.path)) state.salary.example=false;
     save(); rerender();
   }else if(el.dataset.price!=null){
@@ -757,13 +824,20 @@ let resetArmed=false;
 app.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]'); if(!b) return;
   const act=b.dataset.act;
-  if(act==='del-trade'){ state.trades=state.trades.filter(t=>t.id!==b.dataset.id); save(); rerender(); }
+  if(act==='sort'){ const u=ui[b.dataset.scope], k=b.dataset.key; if(u.key===k) u.dir=-u.dir; else{ u.key=k; u.dir=(k==='name'||k==='asset')?1:-1; } rerender(); }
+  else if(act==='f-asset'){ ui.asset=b.dataset.val; rerender(); }
+  else if(act==='f-status'){ ui.status=b.dataset.val; rerender(); }
+  else if(act==='f-group'){ ui.group=b.dataset.val==='1'; rerender(); }
+  else if(act==='open-stock'){ const n=b.dataset.val, was=ui.open[n]; ui.open[n]=b.id.startsWith('os-')?true:!was; rerender();
+    if(b.id.startsWith('os-')) requestAnimationFrame(()=>requestAnimationFrame(()=>{ const c=document.getElementById('card-'+b.id.slice(3)); if(c) c.scrollIntoView({block:'start'}); })); }
+  else if(act==='del-trade'){ state.trades=state.trades.filter(t=>t.id!==b.dataset.id); save(); rerender(); }
   else if(act==='clear-sample'){ state.trades=[]; state.prices={}; state.stocks=[]; state.sample=false; save(); rerender(); }
   else if(act==='add-stock'){
+    ui.open['새 종목']=true;
     state.stocks.push({id:uid(),name:'새 종목',price:50000,eps:4000,targetDate:(TODAY.getFullYear()+3)+'-12-31',g:[0,7,14],per:[8,12,16],div:1,scores:{growth:3,value:3,health:3,payout:3,moat:3,flow:3},note:''});
     save(); rerender();
   }
-  else if(act==='del-stock'){ state.stocks=state.stocks.filter(s=>s.id!==b.dataset.id); save(); rerender(); }
+  else if(act==='del-stock'){ const d=state.stocks.find(s=>s.id===b.dataset.id); if(d&&d.linked) (state.hiddenStocks=state.hiddenStocks||[]).push(d.name); state.stocks=state.stocks.filter(s=>s.id!==b.dataset.id); save(); rerender(); }
   else if(act==='import-paste'){ const v=document.getElementById('paste').value; if(v.trim()) applyImport(parseCSV(v)); }
   else if(act==='export'){
     const ta=document.getElementById('backup'); ta.value=JSON.stringify(state); ta.select();
@@ -787,6 +861,7 @@ function useBase(){          // 명세서 거래가 있으면 예시 거래는 �
 }
 async function loadBase(){
   try{
+    try{ const q=await fetch('stocks.json'); if(q.ok){ const j=await q.json(); if(j&&typeof j==='object') seeds=j; } }catch(e){}
     const r=await fetch('trades.json'); if(!r.ok) return;
     const a=await r.json(); if(!Array.isArray(a)) return;
     baseTrades=a.map((t,i)=>Object.assign({fee:0},t,{id:'b'+i,base:true}));
